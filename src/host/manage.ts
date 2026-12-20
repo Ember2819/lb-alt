@@ -11,14 +11,17 @@ import {
   validateAccess,
   type Policy,
 } from "./config.js";
+import { Monitor } from "./monitor.js";
 import { Domains } from "./domains.js";
 import { exportDb, files, Snapshots, upload } from "./files.js";
+import type { Auth } from "./auth.js";
+import { agentTools } from "./serve-app.js";
 import type { Http } from "./http.js";
 import type { App, Principal } from "./store.js";
 
 const tokenRequest = z.strictObject({
   name: z.string().trim().min(1).max(70),
-  role: z.enum(["builder", "app", "admin", "viewer"]),
+  role: z.enum(["builder", "app", "admin", "viewer", "tools"]),
   app: z.string().optional(),
   days: z.number().int().positive().max(365).default(90),
 });
@@ -27,9 +30,11 @@ const envRequest = z.strictObject({ set: secrets.default({}), unset: z.array(sec
 const access = z.strictObject({ policy: policySchema });
 export class Management {
   private domains: Domains;
+  private monitor = new Monitor();
   private snapshots: Snapshots;
   constructor(
     readonly apps: Apps,
+    private auth: Auth,
     readonly url: (app: App) => string,
   ) {
     this.domains = new Domains(apps.store);
@@ -82,8 +87,8 @@ export class Management {
       const input = parse(tokenRequest, await h.body());
       const app = input.app ? this.apps.get(actor, input.app) : null;
       ensure(
-        !!app === (input.role === "app" || input.role === "viewer"),
-        "Specify one app for app and viewer tokens only.",
+        !!app === (input.role === "app" || input.role === "viewer" || input.role === "tools"),
+        "Specify an application for app, viewer and tools tokens only.",
       );
       ensure(!app || app.status !== "terminated", "This app is retired.", 409);
       return h.json(
@@ -102,6 +107,51 @@ export class Management {
     }
     throw new Problem(405, "Unsupported token operation.");
   }
+  private async appTools(h: Http, actor: Principal, ref: string) {
+    ensure(
+      h.token && ["tools", "builder", "admin"].includes(actor.role),
+      "A tools, builder or administrator token is required.",
+      403,
+    );
+    const authorize = () => {
+      const user = this.auth.manager(h);
+      ensure(user.id === actor.id, "Credential changed.", 403);
+      const fresh = this.apps.current(this.apps.get(user, ref));
+      ensure(this.auth.allowed(fresh, user.owner), "This account cannot sign in to the app.", 403);
+      return fresh;
+    };
+    const app = authorize();
+    if (h.read) return h.json({ version: app.version, tools: agentTools(this.store.manifest(app)) });
+    ensure(h.method === "POST", "Use POST.", 405);
+    const call = parse(
+      z.strictObject({
+        version: z.string().min(1).max(100),
+        group: z.enum(["queries", "mutations", "actions"]),
+        name: z.string().regex(/^[a-zA-Z]\w{0,62}$/),
+        args: z.record(z.string(), z.unknown()).default({}),
+      }),
+      await h.body(256 * 1024),
+    );
+    this.store.limit("tools:" + actor.id, 600, 60);
+    return this.apps.use(app, async (fresh, active) => {
+      authorize();
+      ensure(call.version === fresh.version, "App changed. Discover tools again.", 409);
+      const handlers = active.engine.manifest[call.group];
+      ensure(Object.hasOwn(handlers, call.name) && handlers[call.name].tool, "Unknown app tool.", 404);
+      this.store.audit(
+        actor.owner + " via " + actor.id,
+        "tool." + call.group,
+        fresh.slug + "." + call.name,
+      );
+      const value = await this.apps.invoke(fresh, active, {
+        name: call.name,
+        group: call.group,
+        args: call.args,
+        identity: this.auth.account(actor.owner),
+      });
+      h.json({ value });
+    });
+  }
   async route(h: Http, actor: Principal, path: string) {
     const store = this.store;
     const [area, ref, resource, param, extra] = path.split("/");
@@ -109,6 +159,24 @@ export class Management {
     const del = h.method === "DELETE";
     ensure(!extra, "Unknown route.", 404);
     ensure(actor.role !== "viewer" || h.read || path === "logout", "Read-only token.", 403);
+    if (area === "apps" && ref && resource === "tools" && !param) return this.appTools(h, actor, ref);
+    if (actor.role === "tools") {
+      if (path === "apps" && h.read) {
+        const app = this.apps.get(actor, actor.app!);
+        return h.json([
+          {
+            id: app.id,
+            slug: app.slug,
+            title: app.title,
+            status: app.status,
+            url: this.url(app),
+            version: app.version,
+          },
+        ]);
+      }
+      if (path === "me" && h.read) return h.json({ actor, domain: store.config.domain });
+      ensure(path === "logout", "Tools token cannot manage applications.", 403);
+    }
     if (path === "me" && h.read) {
       return h.json({
         actor,
@@ -124,6 +192,10 @@ export class Management {
         customDomains: store.config.customDomains,
       });
     }
+    if (path === "monitor" && h.read) {
+      store.limit("monitor:" + actor.id + ":" + actor.owner, 120, 60);
+      return h.json(this.monitor.snapshot(this.apps, actor, h.search.get("app")));
+    }
     if (area === "tokens" && !resource) return this.tokens(h, actor, ref);
     if (path === "audit" && h.read) {
       admin(actor);
@@ -133,13 +205,14 @@ export class Management {
       if (actor.id !== "session") store.db.prepare("DELETE FROM tokens WHERE id=?").run(actor.id);
       return h.json({ revoked: true });
     }
+    const deploy = (input: unknown) => this.apps.deploy(actor, input, false, () => this.auth.manager(h));
     if (path === "starter" && post) {
       owner(actor);
       store.limit("deploy:" + actor.id, 40, 60);
       const { name, template, policy, expiresIn } = parse(
         z.strictObject({
           name: z.string(),
-          template: z.enum(["board", "todo", "guestbook", "blank"]),
+          template: z.enum(["board", "todo", "guestbook", "blank", "dashboard"]),
           policy: policySchema.optional(),
           expiresIn: z.number().int().min(1).max(168).optional(),
         }),
@@ -149,14 +222,11 @@ export class Management {
         readFileSync(new URL(`./starters/${template}.json`, import.meta.url), "utf8"),
       );
       ensure(!(template === "board" && policy?.mode === "public"), "Team inbox requires sign-in.");
-      return h.json(
-        this.describe(await this.apps.deploy(actor, { name, policy, expiresIn, ...starter })),
-        201,
-      );
+      return h.json(this.describe(await deploy({ name, policy, expiresIn, ...starter })), 201);
     }
     if (path === "deploy" && post) {
       store.limit("deploy:" + actor.id, 40, 60);
-      return h.json(this.describe(await this.apps.deploy(actor, await h.body(MAX_DEPLOY))), 201);
+      return h.json(this.describe(await deploy(await h.body(MAX_DEPLOY))), 201);
     }
     ensure(area === "apps", "Unknown management route.", 404);
     if (!ref && h.read) return h.json(this.apps.list(actor).map((a) => this.describe(a)));
@@ -181,9 +251,7 @@ export class Management {
       const { version } = parse(z.strictObject({ version: z.string().min(1) }), await h.body());
       const { artifact } = store.release(app, version);
       return h.json(
-        this.describe(
-          await this.apps.deploy(actor, { id: app.id, name: app.slug, expected: app.version, artifact }),
-        ),
+        this.describe(await deploy({ id: app.id, name: app.slug, expected: app.version, artifact })),
       );
     }
     if (resource === "source") {
@@ -231,7 +299,10 @@ export class Management {
       ensure(post, "Method not allowed.", 405);
       owner(actor);
       const { policy } = parse(access, await h.body());
-      await this.apps.update(app, (fresh) => store.transaction(() => this.policy(fresh, policy, actor)));
+      await this.apps.update(app, (fresh) => {
+        this.auth.manager(h);
+        store.transaction(() => this.policy(fresh, policy, actor));
+      });
       this.apps.signal(app, "logout");
       return h.json(policy);
     }
@@ -247,6 +318,7 @@ export class Management {
       const { email: address, action } = parse(memberRequest, await h.body());
       await this.apps.update(app, (fresh) =>
         store.transaction(() => {
+          this.auth.manager(h);
           if (action === "approve" || action === "remove" || action === "deny") {
             const allow = new Set(fresh.policy.allow);
             if (action === "approve") allow.add(address);

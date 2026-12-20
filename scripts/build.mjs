@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { compile, sources } from "../dist/cli/compiler.js";
 import { templates } from "../dist/cli/scaffold.js";
 
+copyFileSync("src/sdk/ui.css", "dist/sdk/ui.css");
 chmodSync("dist/cli/main.js", 0o755);
 mkdirSync("dist/ui", { recursive: true });
 await build({

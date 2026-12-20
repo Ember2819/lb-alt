@@ -77,6 +77,10 @@ export class Engine {
     };
   }
 
+  get processInfo() {
+    const pid = this.worker?.pid;
+    return pid && this.worker ? { pid, started: this.worker.started } : undefined;
+  }
   get running() {
     return !!this.worker && !this.worker.closed;
   }

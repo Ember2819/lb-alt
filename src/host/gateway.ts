@@ -63,7 +63,7 @@ export class Gateway {
     this.serve = new Serving(this.apps, this.auth);
     this.console = "console." + settings.domain;
     this.google = new Google(this.store, this.origin(this.console));
-    this.manage = new Management(this.apps, (app) =>
+    this.manage = new Management(this.apps, this.auth, (app) =>
       this.origin(mode.local ? "127.0.0.1" : app.slug + "." + settings.domain),
     );
     // Keep a queued upload charged until dispatch finishes, including time
@@ -204,7 +204,7 @@ export class Gateway {
           text,
       );
     }
-    if (!local && h.read && path.startsWith("/_pk/ui/")) {
+    if (h.read && path.startsWith("/_pk/ui/") && (!local || path === "/_pk/ui/geist.woff2")) {
       const name = path.slice(8);
       ensure(Object.hasOwn(ui, name), "Unknown asset.", 404);
       h.res.setHeader("cache-control", "public, max-age=300");

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import {
   Activity as ActivityIcon,
   BookOpen,
+  ChartNoAxesCombined,
   ChevronRight,
   Component,
   KeyRound,
@@ -15,6 +16,7 @@ import {
 } from "lucide-preact";
 import { Actor, Catalog, Guide, NewApp } from "./catalog.js";
 import { Activity, Server, Tokens } from "./operator.js";
+import { Monitoring } from "./monitor.js";
 import { Application } from "./application.js";
 import {
   Brand,
@@ -28,6 +30,7 @@ import {
 } from "./common.js";
 const links = [
   { path: "/", title: "Applications", icon: LayoutGrid },
+  { path: "/monitor", title: "Monitoring", icon: ChartNoAxesCombined },
   { path: "/tokens", title: "Agent tokens", icon: KeyRound },
   { path: "/activity", title: "Activity", icon: ActivityIcon },
   { path: "/server", title: "Server settings", icon: ServerIcon },
@@ -136,7 +139,7 @@ function Console() {
         <nav aria-label="Workspace">
           {links.map((l, i) => (
             <div key={l.path}>
-              {(i === 0 || i === 3) && (
+              {(i === 0 || l.path === "/server") && (
                 <div class="nav-label">{i === 0 ? "Workspace" : "Configuration"}</div>
               )}
               <Link
@@ -199,6 +202,8 @@ function Console() {
         <main class="content" id="content" tabIndex={-1}>
           {detail ? (
             <Application {...state} slug={slug} tab={tab} customDomains={server.customDomains} />
+          ) : resource === "monitor" ? (
+            <Monitoring cycle={cycle} />
           ) : resource === "tokens" ? (
             <Tokens {...state} />
           ) : resource === "activity" ? (

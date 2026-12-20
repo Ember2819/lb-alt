@@ -75,7 +75,18 @@ type Waiter<T> = { slug: string; start: (slot: Slot<T>) => void; timer: NodeJS.T
 export class RuntimePool<T extends { close(): void }> {
   private idle = new Map<string, { value: T; since: number }>();
   private waiting = new Set<Waiter<T>>();
-  private busy = 0;
+  private active = new Map<string, Slot<T>>();
+  private get busy() {
+    return this.active.size;
+  }
+  workers() {
+    const result = new Map<string, { state: "busy" | "warm" | "queued"; value?: T }>();
+    for (const [slug, entry] of this.idle) result.set(slug, { state: "warm", value: entry.value });
+    for (const { slug } of this.waiting)
+      result.set(slug, { state: "queued", value: this.idle.get(slug)?.value });
+    for (const [slug, slot] of this.active) result.set(slug, { state: "busy", value: slot.value });
+    return result;
+  }
   private sampled = Date.now();
   private plan: ReturnType<typeof budget>;
   private timer: NodeJS.Timeout;
@@ -115,11 +126,12 @@ export class RuntimePool<T extends { close(): void }> {
       if (this.busy >= this.plan.limit) break;
       this.waiting.delete(waiter);
       clearTimeout(waiter.timer);
-      this.busy++;
       const value = this.idle.get(waiter.slug)?.value;
       this.idle.delete(waiter.slug);
+      const slot = { value };
+      this.active.set(waiter.slug, slot);
       this.trim();
-      waiter.start({ value });
+      waiter.start(slot);
     }
   }
   async run<R>(slug: string, fn: (slot: Slot<T>, heapMiB: number) => Promise<R>) {
@@ -140,7 +152,7 @@ export class RuntimePool<T extends { close(): void }> {
     try {
       return await fn(slot, this.plan.heapMiB);
     } finally {
-      this.busy--;
+      this.active.delete(slug);
       if (slot.value) this.idle.set(slug, { value: slot.value, since: Date.now() });
       this.trim();
       this.drain();

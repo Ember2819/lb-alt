@@ -93,7 +93,7 @@ export type Release = {
   author: string;
 };
 export type Principal = {
-  role: "admin" | "builder" | "app" | "viewer";
+  role: "admin" | "builder" | "app" | "viewer" | "tools";
   owner: string;
   app: string | null;
   id: string;

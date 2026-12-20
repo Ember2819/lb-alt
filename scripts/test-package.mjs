@@ -23,7 +23,7 @@ try {
   );
   const cli = join(temp, "node_modules/pierkit/dist/cli/main.js");
   assert.match(run(temp, cli, "docs", "server"), /api\.mutation/);
-  for (const template of ["board", "blank", "guestbook", "todo"]) {
+  for (const template of ["board", "blank", "guestbook", "todo", "dashboard"]) {
     const name = "test-" + template;
     run(temp, cli, "new", name, "--template", template, "--no-git");
     const cwd = join(temp, name);

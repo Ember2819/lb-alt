@@ -1,6 +1,6 @@
 {
   "name": "pierkit",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Self-hosted full-stack TypeScript apps for teams and their agents.",
   "repository": {
     "type": "git",
@@ -18,6 +18,8 @@
     "pierkit": "./dist/cli/main.js"
   },
   "exports": {
+    "./ui": "./dist/sdk/ui.js",
+    "./ui.css": "./dist/sdk/ui.css",
     "./client": "./dist/sdk/client.js",
     "./server": "./dist/sdk/server.js"
   },
@@ -47,6 +49,7 @@
     "start": "node dist/host/main.js"
   },
   "dependencies": {
+    "@modelcontextprotocol/server": "2.6.0",
     "@tailwindcss/oxide": "4.3.5",
     "commander": "15.1.0",
     "deno": "2.9.9",
@@ -63,6 +66,7 @@
   "devDependencies": {
     "@fontsource-variable/geist": "5.3.1",
     "@fontsource-variable/geist-mono": "5.3.1",
+    "@modelcontextprotocol/client": "2.6.0",
     "@types/node": "24.19.5",
     "@types/nodemailer": "8.0.2",
     "lucide-preact": "1.94.0",

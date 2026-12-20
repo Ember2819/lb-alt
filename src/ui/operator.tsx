@@ -41,7 +41,7 @@ function CreateToken({
   const [app, setApp] = useState("");
   const [days, setDays] = useState(90);
   const [token, setToken] = useState("");
-  const scoped = role === "app" || role === "viewer";
+  const scoped = role === "app" || role === "viewer" || role === "tools";
   const task = useTask();
   const create = async () => {
     const result = await api<{ token: string }>("tokens", {
@@ -67,6 +67,11 @@ function CreateToken({
             separately.
           </p>
           <Snippet>{`export PIERKIT_URL=${location.origin}`}</Snippet>
+          <p>
+            For an MCP client, use the installed Pierkit CLI with this server entry. Pass the URL and
+            token through the client’s environment.
+          </p>
+          <Snippet>{JSON.stringify({ command: "pierkit", args: ["mcp"] })}</Snippet>
           <div class="actions">
             <button class="primary" onClick={close}>
               <Check />
@@ -99,6 +104,7 @@ function CreateToken({
               <option value="builder">Builder · create and manage its own apps</option>
               <option value="app">App · update one existing app</option>
               <option value="viewer">Read only · inspect one app and its data</option>
+              <option value="tools">Tools only · run one app’s published tools</option>
               <option value="admin">Administrator · full access</option>
             </select>
           </label>
@@ -126,9 +132,11 @@ function CreateToken({
             <TriangleAlert />
             {role === "admin"
               ? "Can control every app and create new credentials. Reserve this for trusted operators."
-              : role === "viewer"
-                ? "Can read and export records, files, logs and access settings. Cannot deploy or change data."
-                : "Deploy access includes the app’s data and the ability to run code that reads its secrets."}
+              : role === "tools"
+                ? "Runs published tools as your account, including tools that can write data. Cannot deploy or inspect the database."
+                : role === "viewer"
+                  ? "Can read and export records, files, logs and access settings. Cannot deploy or change data."
+                  : "Deploy access includes the app’s data and the ability to run code that reads its secrets."}
           </div>
           <label>
             Expires in

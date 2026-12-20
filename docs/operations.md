@@ -15,6 +15,15 @@ The doctor opens the control database, runs a quick integrity check, starts a ba
 
 Use `sudo ./pierkit stop` and `sudo ./pierkit start` for a planned shutdown. `sudo ./pierkit restart` recreates containers and picks up changed configuration. There is downtime during restarts. On VMs with less than 768 MiB of detected RAM, `sudo ./pierkit upgrade` keeps services stopped during the image build to free memory. If that build fails, it attempts to restart the previous containers. Keep disk usage, free memory, certificate renewal, email delivery errors, backup age and response times under observation. Docker health checks verify the gateway and control database. They do not exercise public DNS, real email delivery or every application.
 
+## Monitoring
+
+**Monitoring** refreshes every five seconds while the page is visible. Pause updates to inspect an app or use the refresh button to take another sample. Filter and sort the app list, then select an app for its logs and deployment history. The activity chart shows all visible apps over the selected period. Hover or focus a day for details.
+
+- **Calls** are backend invocations and file operations recorded by the app. Static page and asset requests do not count. Failures are failed handler calls. These counters persist in the control database and use UTC days.
+- **CPU** is the worker process time over elapsed time since the last sample, or since startup on its first sample. One fully used core is 100%. **RAM** is resident memory including shared pages, so totals can double-count pages. The Node gateway is shown separately. The container budget also covers shared overhead. Worker CPU and RAM are live samples only. Short-lived workers may finish between samples. Linux process counters that are unavailable show a dash.
+- **Disk** sums the app database including files, its write-ahead log and retained compiled bundle sizes. It excludes source archives, the shared control database overhead, images, exports and backups. Check filesystem free space separately.
+- **Busy** includes deployment checks. **Warm** workers are idle and reusable. **Waiting** counts apps queued for a slot. Sleeping apps have no resident worker. The dashboard reads existing metadata without opening app databases or running app code.
+
 ## Configuration
 
 The live file is `/var/lib/pierkit/config/host.json`. Use `sudoedit`, then `sudo ./pierkit restart`. The containing directory is root-only. The file and data directory use UID 1000 for the unprivileged container. Keep the original `key`. A different key cannot open existing secrets or preserve user IDs. Keep the directory off shared storage and restrict Docker administration to trusted operators.

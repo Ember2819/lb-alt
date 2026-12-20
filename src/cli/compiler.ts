@@ -168,6 +168,7 @@ export async function compile(dir: string, dev = false) {
   const cfg = project(dir);
   const { build } = await import("esbuild");
   const candidates = new Set<string>();
+  let usesUi = false;
   async function bundle(side: "server" | "client") {
     const client = side === "client";
     const result = await build({
@@ -198,6 +199,10 @@ export async function compile(dir: string, dev = false) {
           name: "pierkit",
           setup(api) {
             api.onResolve({ filter: /^pierkit\// }, ({ path }) => {
+              if (client && path === "pierkit/ui") {
+                usesUi = true;
+                return { path: join(sdk, "ui.js") };
+              }
               if (path === "pierkit/" + side) return { path: join(sdk, side + ".js") };
               throw new Error(`Do not import ${path} into ${side} code. Use import type for types.`);
             });
@@ -231,7 +236,7 @@ export async function compile(dir: string, dev = false) {
     };
   }
   const [server, client] = await Promise.all([bundle("server"), bundle("client")]);
-  let css = client.css;
+  let css = (usesUi ? readFileSync(join(sdk, "ui.css"), "utf8") + "\n" : "") + client.css;
   if (cfg.tailwind !== false) {
     const [{ compile }, { Scanner }] = await Promise.all([
       import("tailwindcss"),

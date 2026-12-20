@@ -11,6 +11,7 @@ import {
   Globe,
   Inbox,
   KeyRound,
+  PanelsTopLeft,
   LockKeyhole,
   MessageSquareText,
   Plus,
@@ -41,6 +42,7 @@ const choices = [
   { id: "board", name: "Team inbox", icon: Inbox, desc: "Triage requests together" },
   { id: "todo", name: "My list", icon: ClipboardList, desc: "Private tasks per user" },
   { id: "guestbook", name: "Guestbook", icon: MessageSquareText, desc: "A shared message feed" },
+  { id: "dashboard", name: "Daymark", icon: PanelsTopLeft, desc: "Project dashboard and planner" },
   { id: "blank", name: "Blank app", icon: Code2, desc: "Minimal client and API" },
 ];
 const modes: { id: Policy["mode"]; label: string; icon: Icon; help: string }[] = [
@@ -137,6 +139,7 @@ export function NewApp({
 }) {
   const [name, setName] = useState("");
   const [template, choose] = useState("board");
+  const accountOnly = template === "board" || template === "dashboard";
   const [hours, setHours] = useState(0);
   const [policy, setPolicy] = useState<Policy>({ mode: "private", allow: [server.actor.owner] });
   const { run, pending, feedback } = useTask();
@@ -186,7 +189,7 @@ export function NewApp({
                 aria-pressed={template === c.id}
                 onClick={() => {
                   choose(c.id);
-                  if (c.id === "board" && policy.mode === "public")
+                  if ((c.id === "board" || c.id === "dashboard") && policy.mode === "public")
                     setPolicy({ mode: "private", allow: [server.actor.owner] });
                 }}
               >
@@ -201,10 +204,10 @@ export function NewApp({
           </div>
         </fieldset>
         <AccessFields
-          key={template === "board" ? "board" : "all"}
+          key={accountOnly ? "private" : "all"}
           value={policy}
           set={setPolicy}
-          accountOnly={template === "board"}
+          accountOnly={accountOnly}
         />
         <label>
           Availability
@@ -417,10 +420,19 @@ export function Guide() {
           administrator email.
         </p>
         <Snippet>{`npm install --global --ignore-scripts ${server}/pierkit.tgz\npierkit login ${server}`}</Snippet>
+        <h3>Connect an MCP client</h3>
+        <p>
+          Set the URL and token in your client’s environment, then add this stdio server. Use a
+          tools-only token to run one app’s published operations. For local builds, add{" "}
+          <code>--project</code> and the trusted project’s absolute path to the arguments.
+        </p>
+        <Snippet>
+          {JSON.stringify({ mcpServers: { pierkit: { command: "pierkit", args: ["mcp"] } } }, null, 2)}
+        </Snippet>
         <h3>Create an app</h3>
         <p>
-          Choose a starter with <code>--template board</code>, <code>todo</code>, <code>guestbook</code>{" "}
-          or <code>blank</code>.
+          Use <code>--template dashboard</code> for Daymark and its Material 3 components. Other options
+          include <code>board</code>, <code>todo</code>, <code>guestbook</code> or <code>blank</code>.
         </p>
         <Snippet>{"pierkit new my-app\ncd my-app\npierkit dev"}</Snippet>
         <h3>Check and deploy</h3>

@@ -49,9 +49,16 @@ Run `pierkit dev` for local development without a server account. Try `?as=alice
 | Starter           | What you get                                                       |
 | ----------------- | ------------------------------------------------------------------ |
 | `board` (default) | A shared team inbox with signed-in authors and live status changes |
+| `dashboard`       | Daymark, a shared project planner with a board, calendar and files |
 | `todo`            | A personal task list with indexed ownership checks                 |
 | `guestbook`       | A paginated shared feed that supports guests                       |
 | `blank`           | A typed query and an HTTP health endpoint                          |
+
+## Build with Material 3 components
+
+Start with `pierkit new studio --template dashboard` or import components from [`pierkit/ui`](docs/sdk.md#ui-components) in any client. The CLI automatically bundles the styles. Daymark is also available from **New app** in the console.
+
+![Daymark planner built with Pierkit UI](docs/images/daymark.png)
 
 ## Give an agent access
 
@@ -62,6 +69,16 @@ Send the agent this prompt after installing the CLI and injecting its credential
 > Follow https://console.apps.example.com/agents.md and the generated AGENTS.md. Build a team equipment checkout app with Pierkit. Check it locally as two users. Deploy it for me@example.com and sam@example.com, save the editable source and report the URL and checks you ran.
 
 Agent instructions are available at `/agents.md` and `/llms.txt` on your console. Use `--json` for scripts. A deploy token can run code with access to its app's data and secrets. Treat it accordingly.
+
+### Connect an MCP client
+
+Set the same environment variables in your agent client and register `pierkit` with arguments `["mcp"]`. Add `"--project", "/path/to/app"` to enable local project checks, previews and deployment. For an assistant that should only run published operations, create a **Tools only** token for one app. Review the [MCP setup and permissions](docs/sdk.md#mcp-server).
+
+## Monitor applications
+
+Open **Monitoring** in the console to see workers, memory, CPU and disk usage. Filter by worker state or failure, sort by usage and view 7 or 30 days of calls. Monitoring never wakes an app. See [what the numbers measure](docs/operations.md#monitoring).
+
+![Pierkit monitoring page](docs/images/monitoring.png)
 
 ## What runs where
 

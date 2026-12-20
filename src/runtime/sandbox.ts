@@ -37,6 +37,10 @@ export class Sandbox {
   private stderr = "";
   private output = "";
   closed = false;
+  readonly started = performance.now();
+  get pid() {
+    return this.closed ? undefined : this.process.pid;
+  }
   constructor(
     private log: Logger,
     heapMiB = 96,

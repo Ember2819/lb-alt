@@ -209,3 +209,103 @@ test(
     assert.deepEqual(errors, []);
   },
 );
+
+test(
+  "Daymark uses the UI library and Monitoring reports the live app",
+  { timeout: 45000 },
+  async (t) => {
+    const kit = await fixture(t, { workerIdleSeconds: 120 });
+    const browser = await chromium.launch({
+      executablePath,
+      headless: true,
+      chromiumSandbox: !process.env.CI,
+      args: ["--no-proxy-server", "--host-resolver-rules=MAP *.apps.test 127.0.0.1, EXCLUDE localhost"],
+    });
+    t.after(() => browser.close());
+    const ctx = await browser.newContext({
+      viewport: { width: 1350, height: 920 },
+      reducedMotion: "reduce",
+    });
+    const host = "studio.apps.test";
+    await kit.starter("studio", "dashboard");
+    await kit.starter("feedback", "guestbook");
+    await kit.starter("checklist", "todo");
+    for (const domain of [consoleHost, host]) {
+      const cookie = await kit.login(domain);
+      await ctx.addCookies([
+        { url: kit.url(domain), name: cookie.split("=")[0], value: cookie.split("=")[1] },
+      ]);
+    }
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(5000);
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    try {
+      await page.goto(kit.url(host));
+      await button("New project").waitFor();
+      await screenshot(page, "daymark-empty");
+      for (const [title, stage] of [
+        ["Client onboarding", "In progress"],
+        ["Refresh brand kit", "Done"],
+        ["Website research", "Planned"],
+      ]) {
+        await button("New project").click();
+        await page.getByLabel("Project name").fill(title);
+        await page.getByLabel("Stage", { exact: true }).selectOption(stage);
+        await button("Create project").click();
+        await page.getByText(title, { exact: true }).waitFor();
+      }
+      await screenFits(page);
+      await screenshot(page, "daymark");
+      await page.getByRole("searchbox").fill("research");
+      assert.equal(await page.locator("tbody tr").count(), 1);
+      await button("Open board").click();
+      const card = page.locator("article").filter({ hasText: "Website research" });
+      await card.getByLabel("Move card").selectOption("Done");
+      await page.locator('[data-tone="mint"] article').filter({ hasText: "Website research" }).waitFor();
+      await button("Calendar").click();
+      await page.getByText("Website research", { exact: true }).waitFor();
+      await button("Next month").click();
+      await button("Files").click();
+      await page.locator("input[type=file]").setInputFiles({
+        name: "brief.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("Project brief"),
+      });
+      await page.getByText("brief.txt", { exact: true }).waitFor();
+      await button("Delete brief.txt").click();
+      await button("Delete permanently").click();
+      await page.getByText("No files yet").waitFor();
+      await page.setViewportSize({ width: 360, height: 780 });
+      await button("Overview").click();
+      await button("Switch theme").click();
+      await screenFits(page);
+      await page.getByLabel("Sort Projects").selectOption("0:1");
+      assert.equal(
+        await page.locator("tbody tr:first-child td:first-child div").textContent(),
+        "Client onboarding",
+      );
+      assert.ok(await page.locator(".pk-scroll").evaluate((el) => el.scrollWidth <= el.clientWidth));
+      await screenshot(page, "daymark-phone");
+      await page.goto(kit.url(consoleHost) + "/monitor");
+      await page.getByText("Daymark", { exact: true }).waitFor();
+      await page.getByLabel("Time range").selectOption("30");
+      await screenFits(page);
+      await screenshot(page, "monitor-phone");
+      await page.setViewportSize({ width: 1350, height: 920 });
+      await screenshot(page, "monitor");
+      await button("Pause").click();
+      await button("Resume").waitFor();
+      await page.getByLabel("Search apps").fill("studio");
+      assert.equal(await page.locator(".mo-line .app-name").count(), 1);
+      await page.locator(".mo-line .app-name").click();
+      await page.getByText("Current deployment").waitFor();
+      assert.deepEqual(errors, []);
+    } catch (e) {
+      console.error(errors, (await page.locator("body").innerText()).slice(0, 700));
+      await screenshot(page, "ui-failure");
+      throw e;
+    }
+  },
+);

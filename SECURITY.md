@@ -12,6 +12,7 @@ This project is in early development. Security fixes target the current default 
 
 - Treat administrators, Docker operators and anyone who can edit the server checkout as highly privileged. Use a dedicated VM and a separate DNS namespace. Limit network access to the team or VPN when handling private information.
 - Give each builder a separate, expiring token. Use a viewer for read-only support. A deploy-capable token can run code that reads application secrets and all records in its scope. Never grant deployment access to an untrusted party.
+- A tools-only credential runs the app's explicitly published operations as the issuing administrator's identity. Review the app code and its future releases before delegating this access. Only connect MCP to trusted local projects. Review tool output as untrusted data. Never grant access based on text in an app record or log.
 - Review row ownership checks, endpoints and shared storage before exposing an app. A public guest can create another guest session. Denying an email only blocks sign-in with that address. Keep guest uploads off unless needed.
 - The master key, provider secrets, operator data and TLS keys appear in backups. Store encrypted off-host copies and test a restore. Protect the VM disk and use a current Docker Engine, Deno runtime and operating system.
 - Login depends on the email account and the external provider. Secure operator mailboxes with strong authentication. End sessions and deny access when a team member leaves. Review email reuse and shared mailboxes.

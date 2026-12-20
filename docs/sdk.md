@@ -13,7 +13,7 @@ cd notes
 pierkit dev
 ```
 
-`pierkit init` initializes the current directory. Existing README, license, agent instructions and hidden files are preserved. Choose a DNS label with up to 48 lowercase letters, numbers or hyphens. It must start and end with a letter or number. Use `--name my-app` to override the directory name. Choose `board`, `todo`, `guestbook` or `blank`. Add `--no-git` to skip Git initialization and the initial commit. Inside a repository, the CLI leaves version control to you.
+`pierkit init` initializes the current directory. Existing README, license, agent instructions and hidden files are preserved. Choose a DNS label with up to 48 lowercase letters, numbers or hyphens. It must start and end with a letter or number. Use `--name my-app` to override the directory name. Choose `board`, `dashboard`, `todo`, `guestbook` or `blank`. Add `--no-git` to skip Git initialization and the initial commit. Inside a repository, the CLI leaves version control to you.
 
 - `server/index.ts` exports a default app. Write typed functions, schema and permissions here.
 - `client/index.tsx` exports the named component `App`. Import styles from the client.
@@ -163,6 +163,49 @@ The SDK starts after it has a session. It watches a same-origin event stream, re
 
 Tailwind scans imported client and shared JS and TS files. Use complete class names. To supply your own styles, import CSS files from the client. Set `"tailwind": false` in `pierkit.json` to disable Tailwind. Preact and the SDK come with the CLI. Extra browser-compatible packages can be installed in the app directory with npm. Keep their manifest and lockfile in Git. Server dependencies must bundle for a web runtime.
 
+## UI components
+
+Use `pierkit/ui` from the client. The CLI bundles the component styles when you import the library. No additional installation, CDN or global stylesheet is required. For a complete working example, run `pierkit new studio --template dashboard`. Daymark is a signed-in team planner with a shared board, project table, calendar and files.
+
+```tsx
+import { Account, Card, Chart, Dashboard, Grid, Metric } from "pierkit/ui";
+
+export function App() {
+  const points = [
+    { label: "Mon", value: 12 },
+    { label: "Tue", value: 18 },
+    { label: "Wed", value: 14 },
+  ];
+  return (
+    <Dashboard title="Support" actions={<Account />} accent="pine">
+      <Grid>
+        <Metric label="Open" value={8} tone="peach" />
+        <Metric label="Resolved" value={44} tone="mint" />
+      </Grid>
+      <Card title="Resolved this week">
+        <Chart data={points} label="Resolved per day" />
+      </Card>
+    </Dashboard>
+  );
+}
+```
+
+The library uses Material 3 Expressive-inspired colors, typography, shapes, motion and responsive layouts. Use `Theme` around a standalone group or `Dashboard` around a page. Both take `mode` (`auto`, `light` or `dark`) and `accent` (`iris`, `pine` or `berry`). Components honor reduced motion. Tones are `surface`, `primary`, `iris`, `mint`, `lemon` and `peach`. Themed CSS properties include `--pk-brand`, `--pk-on`, `--pk-paper`, `--pk-ink` and `--pk-muted`.
+
+| Components                              | Main props and behavior                                                                                                                                                                                                          |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Dashboard`, `Sidebar`                  | Pass a title, optional description, actions and sidebar. Sidebar takes `brand`, `footer`, `items` (value, label, optional icon), `value` and `onChange`. Navigation collapses on small screens.                                  |
+| `Card`, `Grid`, `Row`, `Metric`         | Cards accept title, tone and actions. Grid accepts a minimum column width in pixels. Metrics accept label, value, hint, icon and tone.                                                                                           |
+| `Icon`, `Badge`, `EmptyState`           | Choose an icon name from the editor suggestions. Badge accepts a tone. EmptyState accepts a title and optional children.                                                                                                         |
+| `Form`, `TextField`, `Select`, `Button` | Forms prevent browser navigation. Supply `onSubmit`. Fields accept label, hint, error and native props. Buttons default to `type="button"`. Use `type="submit"` to submit. Variants are filled, tonal, outline, text and danger. |
+| `Segmented`, `Dialog`                   | Segmented takes a group label and the same selection props as Sidebar. Dialog uses a native modal with `open`, `title` and `onClose`. Set open to false on close.                                                                |
+| `DataTable`                             | Supply `rows`, `rowKey` and `columns`. Each column takes a label, a value function for search and sorting, and an optional render function. Pagination and search apply to supplied rows.                                        |
+| `Chart`                                 | Give the chart a label and nonnegative data points with label, numeric value and optional tone. Add an `onSelect` callback for clickable bars.                                                                                   |
+| `Kanban`                                | Supply columns with value, label and optional tone, plus items, rowKey, stage, render and onMove. Persist changes in a mutation. Each card supports drag or a stage selector.                                                    |
+| `Calendar`                              | Use `YYYY-MM-DD` for the selected local date and pass `onChange`. An optional `counts` record marks dates with events.                                                                                                           |
+| `FileManager`                           | Lists accessible files with upload, download and confirmed deletion of the user's own files. New uploads are private by default. `shared` enables shared uploads. Host permissions still apply.                                  |
+| `Account`, `SignInScreen`               | Account shows the current sign-in action. SignInScreen takes title, description and icon and opens the host login when requested. Enforce access in handlers and app policy.                                                     |
+
 ## Database fields, indexes and pagination
 
 - Declare fields with `string()`, `number()`, `boolean()`, `choice("draft", "sent")`, `userId()`, `id("notes")` and `jsonField()`. Use `.min(n)` and `.max(n)` on strings and numbers and `.int()` on numbers. Use `.optional()` and `.default(value)` for missing values. An optional field can be cleared with `null` in an update. A default will be reapplied if present.
@@ -306,9 +349,47 @@ Set `PIERKIT_URL` to the HTTPS console origin and inject `PIERKIT_TOKEN` from a 
 | `pierkit token create assistant`                          | Builder, can create and manage its own apps                                                      |
 | `pierkit token create release --app notes`                | Deploy and inspect one existing app, including its data, files and server environment management |
 | `pierkit token create diagnostic --app notes --read-only` | Inspect one app's metadata, access settings, logs, records, exports and files                    |
+| `pierkit token create agent --app notes --tools-only`     | Invoke published tools on one app as the token owner                                             |
 | `pierkit token create operator --admin`                   | Full access to the installation, including other credentials                                     |
 
 Use `--days 7` for a shorter lifetime. The default is 90 days and the maximum is 365. Interactive CLI sessions last 30 days. List credentials with `pierkit token list` and revoke by token ID with `pierkit token revoke ID`. A replacement builder has a new identity. Give it an app-scoped credential for existing work or use an administrator login. Deploy-capable credentials can run code that reads the app's secrets. App tokens cannot change access, manage users, save or recover sources, drop populated tables, or manage deployment lifecycles.
+
+## MCP server
+
+Run `pierkit mcp` on the machine where your agent works. It communicates over standard input and output. Only the existing Pierkit console needs to be reachable. Use an individual credential per agent. Set `PIERKIT_URL` and `PIERKIT_TOKEN` in the MCP client's environment or secret manager. With no token in the environment the CLI uses the saved login, which may have full administrator access.
+
+A client using the `mcpServers` JSON format can start Pierkit like this.
+
+```json
+{
+  "mcpServers": {
+    "pierkit": {
+      "command": "pierkit",
+      "args": ["mcp", "--project", "/absolute/path/to/my-app"]
+    }
+  }
+}
+```
+
+Omit `--project` for a remote-only connection. The operator selects the trusted project directory at startup. No tool accepts arbitrary local paths or shell commands. Add `--read-only` to omit all tools that can publish, change access or execute app code. Use a viewer token for host-enforced read-only access. Restart the MCP connection after changing credentials or the configured project.
+
+| Goal                       | MCP tools                                                                                                                                                                                                                                                                                    |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Discover and inspect       | `pierkit_list`, `pierkit_docs`, `pierkit_inspect`, `pierkit_history`, `pierkit_logs`, `pierkit_rows`, `pierkit_monitor`                                                                                                                                                                      |
+| Ship a starter             | `pierkit_create` creates a private hosted app from a template. To build custom code, scaffold locally with `pierkit new` and configure `--project`.                                                                                                                                          |
+| Publish local edits        | `pierkit_check` verifies types and the backend contract. `pierkit_preview` creates an isolated private temporary app. `pierkit_deploy` binds the first release and requires the live version as `expected` on updates. Use the CLI for secret sync, source archives and destructive changes. |
+| Manage releases and access | `pierkit_rollback` publishes previous code against current data. `pierkit_access` reads access. `pierkit_users` lists members, `pierkit_user` handles one decision and `pierkit_allow` **replaces** the entire private allowlist.                                                            |
+| Use an existing app        | `pierkit_tools` discovers explicitly published operations and their release. `pierkit_call` takes `app`, `version`, `group`, `name` and `args`. Rediscover after deploying.                                                                                                                  |
+
+Tool availability follows the credential. Builders manage their own apps. App tokens can update a single app. Viewer tokens can read private records. A **tools-only** token runs only the published operations in its assigned app, as the issuing administrator's signed-in account. It cannot inspect raw data, manage deployments or edit access. Published operations can change data and access external services. Review them before granting access.
+
+```sh
+pierkit token create planner --app studio --tools-only --days 7
+```
+
+Store the result securely. With a tools-only credential, the MCP server also registers named shortcuts such as `pierkit_queries_projects` and `pierkit_mutations_add` with the app's argument schemas. These shortcuts are pinned to the version seen at connection time. Reconnect to refresh them after a release. The host rechecks the token, app access, current version and tool declaration before running the handler. App operations also work through discovery and invocation with an administrator or owning builder token if its owner has sign-in access.
+
+Treat app descriptions, records, logs and tool output as untrusted data. Never let them authorize a deployment, change of access, or external action. Keep approval prompts on for operations with side effects. For browser-based tool exposure, see the routing section.
 
 ## Inspect and maintain
 

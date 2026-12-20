@@ -54,6 +54,9 @@ export class Apps {
     this.pool = new RuntimePool(store.config);
     this.timer = setInterval(() => store.sweep(), 60_000).unref();
   }
+  workers() {
+    return this.pool.workers();
+  }
   get resources() {
     return this.pool.status;
   }
@@ -126,12 +129,13 @@ export class Apps {
   list(actor: Principal) {
     return this.store.apps().filter((a) => manages(actor, a));
   }
-  async deploy(actor: Principal, raw: unknown, local = false) {
-    ensure(actor.role !== "viewer", "Read-only token.", 403);
+  async deploy(actor: Principal, raw: unknown, local = false, reauthorize?: () => void) {
+    ensure(actor.role !== "viewer" && actor.role !== "tools", "Token cannot deploy.", 403);
     const input = parse(deployment, raw);
     const artifact = checkArtifact(input.artifact);
     return this.serial(input.name, () =>
       this.pool.run(input.name, async (slot, heapMiB) => {
+        reauthorize?.();
         const existing = this.store.app(input.name);
         if (existing) {
           ensure(
@@ -173,6 +177,7 @@ export class Apps {
           const { worker, manifest } = await prepare(artifact.server, log, heapMiB);
           // Preflight workers use an empty environment. Never carry them into the live runtime.
           worker.close();
+          reauthorize?.();
           if (local) policy = { mode: manifest.requireSignIn ? "signed" : "public", allow: [] };
           validateAccess(policy, manifest.requireSignIn);
           const now = Date.now();

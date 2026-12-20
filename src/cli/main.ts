@@ -7,17 +7,7 @@ import { Command, CommanderError, Option } from "commander";
 import { archive, secretName } from "../runtime/artifact.js";
 import { ensure, parse, Problem } from "../runtime/validation.js";
 import { normalizePolicy, type Policy } from "../host/config.js";
-import {
-  atomic,
-  compile,
-  config,
-  project,
-  readEnv,
-  root,
-  sources,
-  typecheck,
-  version,
-} from "./compiler.js";
+import { atomic, compile, config, project, readEnv, sources, typecheck, version } from "./compiler.js";
 import {
   clearProfile,
   origin,
@@ -27,6 +17,7 @@ import {
   type HostedApp,
   type Who,
 } from "./remote.js";
+import { guide } from "./guide.js";
 import { scaffold, templates } from "./scaffold.js";
 
 const dir = process.cwd();
@@ -155,6 +146,12 @@ for (const name of ["new", "init"]) {
   });
 }
 cli
+  .command("mcp")
+  .description("Run the Pierkit MCP server over standard input and output")
+  .option("--project <path>", "allow checking and deploying this trusted local project")
+  .option("--read-only", "expose inspection tools only")
+  .action(async (opts) => (await import("./mcp.js")).serveMcp(remote(), opts));
+cli
   .command("dev")
   .description("Run on loopback with live reload and persistent test data")
   .option("-p, --port <port>", "loopback port", "3000")
@@ -189,22 +186,9 @@ cli
   .command("docs [topic]")
   .description("Read the offline SDK guide. Use 'docs topics' to list sections.")
   .action((topic?: string) => {
-    const full = readFileSync(join(root, "docs/sdk.md"), "utf8");
-    const sections = full
-      .split(/^## /m)
-      .slice(1)
-      .map((section) => {
-        const heading = section.split("\n")[0].trim();
-        return {
-          topic: heading.toLowerCase().split(/\s+/)[0],
-          heading,
-          docs: "## " + section.trimEnd(),
-        };
-      });
-    const topics = sections.map((s) => s.topic);
-    if (topic === "topics") return output({ topics }, sections.map((s) => s.heading).join("\n"));
-    const docs = topic ? sections.find((s) => s.topic === topic.toLowerCase())?.docs : full;
-    ensure(docs, "Choose a topic from " + topics.join(", ") + ".");
+    const result = guide(topic);
+    if (result.topics) return output({ topics: result.topics }, result.headings.join("\n"));
+    const docs = result.docs;
     output({ docs }, docs);
   });
 async function build(check: boolean) {
@@ -391,15 +375,28 @@ tokens
   .description("Create a builder token, an app token (--app), or a full administrator credential")
   .option("--app <app>", "restrict the token to this app")
   .option("--admin", "full operator access")
+  .option("--tools-only", "run only published tools as your account, requires --app")
   .option("--read-only", "inspect one app including its data and logs, requires --app")
   .option("--days <days>", "expiry in days", "90")
   .action(async (name, opts) => {
     ensure(!(opts.admin && opts.app), "Choose one token scope.");
+    ensure(
+      !opts.toolsOnly || (opts.app && !opts.readOnly),
+      "Use --tools-only with --app and without --read-only.",
+    );
     ensure(!opts.readOnly || opts.app, "Use --read-only with --app.");
     output(
       await remote().api("tokens", "POST", {
         name,
-        role: opts.admin ? "admin" : opts.readOnly ? "viewer" : opts.app ? "app" : "builder",
+        role: opts.admin
+          ? "admin"
+          : opts.toolsOnly
+            ? "tools"
+            : opts.readOnly
+              ? "viewer"
+              : opts.app
+                ? "app"
+                : "builder",
         app: opts.app,
         days: Number(opts.days),
       }),

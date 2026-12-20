@@ -15,7 +15,7 @@ import { archive, type Archive } from "../runtime/artifact.js";
 import { ensure, parse } from "../runtime/validation.js";
 import { atomic, config, root, type Project } from "./compiler.js";
 
-export const templates = ["board", "todo", "guestbook", "blank"] as const;
+export const templates = ["board", "todo", "guestbook", "blank", "dashboard"] as const;
 const allowed = new Set([
   "AGENTS.md",
   "CLAUDE.md",
