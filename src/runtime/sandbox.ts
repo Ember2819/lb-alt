@@ -37,7 +37,10 @@ export class Sandbox {
   private stderr = "";
   private output = "";
   closed = false;
-  constructor(private log: Logger) {
+  constructor(
+    private log: Logger,
+    heapMiB = 96,
+  ) {
     const bin = executable();
     const dir = mkdtempSync(join(tmpdir(), "pierkit-"));
     const child = (this.process = spawn(
@@ -52,7 +55,7 @@ export class Sandbox {
         "--no-code-cache",
         "--no-prompt",
         "--cached-only",
-        "--v8-flags=--max-old-space-size=96",
+        "--v8-flags=--max-old-space-size=" + heapMiB,
         fileURLToPath(new URL("./worker.js", import.meta.url)),
       ],
       { cwd: dir, env: { DENO_DIR: dir, DENO_NO_UPDATE_CHECK: "1", NO_COLOR: "1" }, stdio: "pipe" },

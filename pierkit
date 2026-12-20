@@ -26,6 +26,20 @@ shift
 original_dir=$PWD
 cd "$(dirname "$(realpath "$0")")"
 export PIERKIT_STATE=${PIERKIT_STATE:-/var/lib/pierkit}
+# Reserve at least 192 MiB or a third of RAM for Linux, Docker and the edge.
+# Recalculate at install, restart and upgrade so resizing a VM needs no config.
+ram=0
+if [[ -r /proc/meminfo ]]; then
+  ram=$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo)
+  if [[ -z ${PIERKIT_MEMORY:-} && $ram =~ ^[0-9]+$ ]]; then
+    reserve=$((ram / 3))
+    if (( reserve < 192 )); then reserve=192; fi
+    budget=$((ram - reserve))
+    if (( budget < 192 )); then budget=192; fi
+    if (( budget > 1536 )); then budget=1536; fi
+    export PIERKIT_MEMORY="${budget}m"
+  fi
+fi
 state=$PIERKIT_STATE
 [[ "$state" == /* && "$state" != / && "$state" != *:* && "$state" != *..* && ! -L $state ]] || fail "Invalid state directory."
 image=pierkit-local:current
@@ -70,6 +84,7 @@ up() {
 summary() {
   echo "Console   https://console.$domain"
   echo "Wildcard  *.$domain → this VM"
+  echo "Runtime   ${PIERKIT_MEMORY:-1536m} container limit, automatic worker allocation"
   if [[ $tls == internal ]]; then
     echo "Trust the private CA on each client. Export it with sudo ./pierkit ca > pierkit-ca.crt"
   elif [[ $tls == external ]]; then
@@ -103,6 +118,12 @@ backup() (
   gzip -t "$tmp"
   mv -- "$tmp" "$final"
   echo "Backup written to $final"
+  # Keep the old containers available for the EXIT trap if a small VM's
+  # offline build fails. On success, upgrade will recreate them.
+  if [[ ${2:-} == build ]]; then
+    build
+    running=""
+  fi
 )
 restore() (
   local file stage previous
@@ -198,8 +219,18 @@ case "$action" in
       stop) compose stop ;;
       start) up ;;
       restart) up --force-recreate ;;
-      backup) backup "$@" ;;
-      upgrade) backup; build; configure; up --force-recreate; summary ;;
+      backup) backup "${1:-}" ;;
+      upgrade)
+        if (( ram > 0 && ram < 768 )); then
+          echo "Small VM detected. Services will stay stopped during the image build."
+          backup "" build
+        else
+          backup
+          build
+        fi
+        configure
+        up --force-recreate
+        summary ;;
       *) usage; exit 1 ;;
     esac ;;
 esac

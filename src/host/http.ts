@@ -32,6 +32,7 @@ export class Http {
     readonly req: IncomingMessage,
     readonly res: ServerResponse,
     readonly mode: Mode,
+    private reserve?: (bytes: number) => void,
   ) {
     const authority = req.headers.host?.toLowerCase();
     ensure(
@@ -135,6 +136,7 @@ export class Http {
   }
   async bytes(max = 128 * 1024) {
     ensure(Number(this.headers["content-length"] || 0) <= max, "Request too large.", 413);
+    this.reserve?.(Number(this.headers["content-length"] ?? max));
     const chunks: Buffer[] = [];
     let size = 0;
     for await (const chunk of this.req) {
@@ -174,6 +176,7 @@ export class Http {
         "Request failed",
         e instanceof Error ? e.stack?.split("\n").slice(1, 4).join("\n") : "",
       );
+    if (error.status === 503) this.res.setHeader("retry-after", "1");
     this.json({ error: error.message, code: error.code }, error.status);
   }
 }

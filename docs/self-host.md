@@ -4,7 +4,11 @@ The server checkout lives on the VM. Developers and agents install the CLI from 
 
 ## 1. Prepare the VM
 
-For a small team, start with a Debian 13 or Ubuntu 24.04 LTS VM, 2 vCPUs, 4 GiB RAM, a bridged NIC with a stable address, and 20 GiB or more of local SSD storage. Run Docker inside the VM. Keep SQLite on local storage with filesystem locking. Plan extra disk for builds, releases, exports, logs, backups and upgrades. Set the correct system time. Enable guest startup on boot in Proxmox if desired.
+For light use, start with a Debian 13 or Ubuntu 24.04 LTS VM, **1 vCPU, 1 GiB RAM**, a bridged NIC with a stable address, and 20 GiB or more of local SSD storage. Run Docker inside the VM. Keep SQLite on local storage with filesystem locking. Plan extra disk for builds, releases, exports, logs, backups and upgrades. Set the correct system time. Enable guest startup on boot in Proxmox if desired.
+
+**Trying a very small VM?** One Debian 13 test VM with 1 vCPU, 512 MiB of RAM and no swap served 12 small to-do apps through a single worker slot. They can take turns because each app stores its data on disk. Allow more RAM for builds, upgrades, file uploads, large responses, or other services on the same machine. A single long action can delay other apps. For heavier use, start with 2 vCPUs and 4 GiB.
+
+There is no sizing prompt. The installer detects RAM, and the runtime adapts to available memory and CPU limits. If you resize the VM, run `sudo ./pierkit restart` after boot. In **Server settings**, refresh to see busy, idle and waiting counts. See [resource allocation](operations.md#resource-allocation) for optional limits.
 
 ```sh
 sudo apt-get update

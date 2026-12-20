@@ -291,10 +291,41 @@ export function Activity({ cycle }: { cycle: number }) {
   );
 }
 export function Server({ server }: { server: ServerInfo }) {
+  const { resources } = server;
   return (
     <>
       <Title heading="Server settings" description="These values come from your host configuration." />
       <Connection server={server} />
+      {resources && (
+        <section class="panel settings-box">
+          <h2>Automatic resource allocation</h2>
+          <p>
+            {resources.pressure
+              ? "Memory is low. Running calls can finish, and idle workers are released immediately."
+              : "Apps start a worker on demand. Sleeping apps keep their data and wake on the next backend call."}
+          </p>
+          <div class="kv">
+            <span>Available to Pierkit</span>
+            <span>
+              {resources.memoryMiB} MiB · {Number(resources.cpu.toFixed(2))} CPU
+            </span>
+          </div>
+          <div class="kv">
+            <span>Worker limit</span>
+            <span>{resources.limit}</span>
+          </div>
+          <div class="kv">
+            <span>Workers</span>
+            <span>
+              {resources.busy} busy · {resources.warm} idle · {resources.queued} waiting
+            </span>
+          </div>
+          <div class="kv">
+            <span>Release idle workers</span>
+            <span>{resources.idleSeconds ? `After ${resources.idleSeconds}s` : "Immediately"}</span>
+          </div>
+        </section>
+      )}
       <section class="panel settings-box">
         <h2>Runtime</h2>
         <div class="kv">

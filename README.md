@@ -12,7 +12,9 @@ One Linux VM runs the console, app runtime and HTTPS gateway. New apps are priva
 
 ## Install on a fresh server
 
-Use a Debian 13 or Ubuntu 24.04 LTS VM with a static address, sudo, Git, at least 2 vCPUs, 4 GiB RAM and 20 GiB of local disk to start. Size disk space for your data and backups. A Proxmox VM works well.
+For light internal tools, start with **1 vCPU and 1 GiB RAM** on a Debian 13 or Ubuntu 24.04 LTS VM. Use a static address, sudo, Git and 20 GiB of local disk, plus space for your data and backups. A Proxmox VM works well.
+
+Pierkit sizes itself automatically. Idle apps release their backend workers, and the next call wakes them up with the same database and sessions. Several apps can share a single worker slot. Check **Server settings** for the current limits or see [small VM guidance](docs/self-host.md#1-prepare-the-vm).
 
 1. **Point a wildcard at the VM.** Add an A record for `*.apps.example.com`. To serve `requests.example.com` directly, use `*.example.com` instead. Add AAAA only if IPv6 reaches the VM. The wildcard covers `console` and every app. The apex can keep serving your website.
 2. **Choose HTTPS.** For automatic public certificates, forward TCP ports 80 and 443 to the VM. For a LAN or VPN, use internal wildcard DNS and choose `internal`. An existing HTTPS proxy on the VM can use `external`.

@@ -3,6 +3,7 @@
 !package.json
 !package-lock.json
 !tsconfig.json
+!tsconfig.sdk.json
 !src/
 !src/**
 !scripts/

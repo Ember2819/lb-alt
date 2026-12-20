@@ -6,6 +6,10 @@ const app = new Gateway(process.env.PIERKIT_DATA || "/data", config);
 await listen(app.internal, 8788, "0.0.0.0");
 await listen(app.server, 8787, "0.0.0.0");
 console.info(`Pierkit ready at https://${app.console}`);
+const { memoryMiB, cpu, limit, idleSeconds } = app.apps.resources;
+console.info(
+  `Runtime budget: ${memoryMiB} MiB, ${cpu} CPU, worker limit ${limit}, ${idleSeconds}s idle timeout`,
+);
 async function stop() {
   const timer = setTimeout(() => process.exit(1), 45000).unref();
   await app.close();

@@ -1,3 +1,4 @@
+import type { RuntimeStatus } from "../host/resources.js";
 import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Check, Copy, X, AlertCircle } from "lucide-preact";
@@ -8,6 +9,7 @@ export type ServerInfo = Who & {
   emailProvider: string;
   network: boolean;
   maxApps: number;
+  resources?: RuntimeStatus;
   history: number;
   databaseMiB: number;
   tls: string;

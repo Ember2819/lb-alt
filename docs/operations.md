@@ -13,7 +13,7 @@ sudo ./pierkit logs caddy
 
 The doctor opens the control database, runs a quick integrity check, starts a backend worker, checks your provider and resolves the console and a random wildcard hostname. DNS is advisory because the VM and your clients may have different resolvers. Caddy logs are available in public and internal modes. To stop following logs, press Ctrl+C. Application handler logs and usage are in the console.
 
-Use `sudo ./pierkit stop` and `sudo ./pierkit start` for a planned shutdown. `sudo ./pierkit restart` recreates containers and picks up changed configuration. There is downtime during restarts. Keep disk usage, free memory, certificate renewal, email delivery errors, backup age and response times under observation. Docker health checks verify the gateway and control database. They do not exercise public DNS, real email delivery or every application.
+Use `sudo ./pierkit stop` and `sudo ./pierkit start` for a planned shutdown. `sudo ./pierkit restart` recreates containers and picks up changed configuration. There is downtime during restarts. On VMs with less than 768 MiB of detected RAM, `sudo ./pierkit upgrade` keeps services stopped during the image build to free memory. If that build fails, it attempts to restart the previous containers. Keep disk usage, free memory, certificate renewal, email delivery errors, backup age and response times under observation. Docker health checks verify the gateway and control database. They do not exercise public DNS, real email delivery or every application.
 
 ## Configuration
 
@@ -31,13 +31,24 @@ The live file is `/var/lib/pierkit/config/host.json`. Use `sudoedit`, then `sudo
 | `customDomains`            | `true`       | Allow administrators to attach verified aliases                          |
 | `sessionHours`             | 168          | App session lifetime, from 1 to 2,160 hours                              |
 | `maxApps`                  | 100          | Total registered apps including previews, archived and retired names     |
-| `maxWarm`                  | 8            | Maximum number of cached app runtimes                                    |
+| `maxWarm`                  | 8            | Ceiling on simultaneously running and idle backend workers combined      |
+| `workerIdleSeconds`        | automatic    | Seconds to keep an idle worker, 0 to 3,600. Set 0 for immediate sleep    |
 | `databaseMiB`              | 512          | Per-app SQLite size limit including files, indexes and unused pages      |
 | `history`                  | 5            | Releases kept per app, including the live release                        |
 
 Use `sudo ./pierkit email` for an interactive provider change. To add a second administrator, add an address to `admins` and restart. Existing administrator credentials are checked against the current list. Explicitly revoke old tokens before reusing an administrator address. Changing the base domain requires new DNS, TLS trust, updated Google redirect URIs if enabled, client logins, new app bindings and a review of aliases. Use a dedicated domain from the start.
 
-The server defaults to `/var/lib/pierkit` and `/var/backups/pierkit`. To override them, set `PIERKIT_STATE` and `PIERKIT_BACKUPS` in the root command environment and keep using the same locations. The Compose memory limit defaults to `1536m` and can be overridden with `PIERKIT_MEMORY`. Raising app limits increases disk and memory requirements. Reserve space for SQLite write-ahead logs, the control database, temporary exports, and a second copy during recovery.
+The server defaults to `/var/lib/pierkit` and `/var/backups/pierkit`. To override them, set `PIERKIT_STATE` and `PIERKIT_BACKUPS` in the root command environment and keep using the same locations. Raising app limits increases disk and memory requirements. Reserve space for SQLite write-ahead logs, the control database, temporary exports, and a second copy during recovery.
+
+## Resource allocation
+
+Running `sudo ./install.sh` or recreating services with `sudo ./pierkit restart` or `upgrade` recalculates the application container limit. Pierkit leaves the larger of 192 MiB and one third of detected RAM to Linux, Docker and the HTTPS gateway, then bounds the container limit to 192–1,536 MiB. To override this on a shared host, use e.g. `sudo PIERKIT_MEMORY=512m ./pierkit restart` and keep that setting on subsequent server commands. Direct Compose invocation defaults to `1536m`.
+
+The runtime reads the container CPU quota, memory limit and available memory. It starts workers only for backend calls and deployment checks. Each worker runs code from one app. If another app needs the slot, the host closes the least recently used idle worker. Apps keep their database, uploads and login sessions on disk. Keep durable state in SQLite because process memory disappears on sleep, restart or deployment.
+
+The default idle timeout is 10 seconds up to 384 MiB of container memory, 20 seconds up to 768 MiB, 90 seconds up to 1,536 MiB and five minutes above that. Under memory pressure Pierkit stops retaining idle workers, lets running calls finish and admits one worker at a time until memory recovers. This overrides the configured idle timeout. Worker heap limits exclude native allocations and buffers. Large jobs can still exhaust a small VM.
+
+Use **Server settings** and the refresh button to check the current limit and waiting count. A persistent queue means you may need shorter handlers or more server capacity. Setting `"maxWarm": 1` and `"workerIdleSeconds": 0` in `host.json` minimizes idle memory at the cost of a fresh worker on every call. The number of apps you can register is independent of these settings.
 
 ## Backup and restore
 
@@ -73,7 +84,7 @@ sudo ./pierkit upgrade
 sudo ./pierkit doctor
 ```
 
-Upgrade takes an offline backup, brings the current containers back up, builds the new image and recreates the services. For major changes, test with a restored backup before upgrading your primary VM. Reinstall the developer CLI from the updated server and run `pierkit check` in each app. Use `npm install --global --ignore-scripts https://console.apps.example.com/pierkit.tgz`.
+Upgrade takes an offline backup, builds the new image and recreates the services. During the build, the original containers resume service on hosts with at least 768 MiB of detected RAM. For major changes, test with a restored backup before upgrading your primary VM. Reinstall the developer CLI from the updated server and run `pierkit check` in each app. Use `npm install --global --ignore-scripts https://console.apps.example.com/pierkit.tgz`.
 
 An **app** rollback is different. Use `pierkit history requests`, then `pierkit rollback VERSION requests`. This publishes the earlier code as a new release against current data. Incompatible schemas are rejected. Code rollback cannot reverse database writes, external effects, or secret changes.
 

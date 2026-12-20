@@ -1,7 +1,7 @@
 import { extname } from "node:path";
 import { ASSET_TYPES } from "../runtime/artifact.js";
 import { digest } from "../runtime/crypto.js";
-import { ensure, own, Problem, record } from "../runtime/validation.js";
+import { ensure, Problem, record } from "../runtime/validation.js";
 import {
   matchPath,
   type Group,
@@ -180,59 +180,81 @@ export class Serving {
     const payload = rpc && method === "POST" ? await h.body(256 * 1024) : undefined;
     const uploadBody = file && method === "POST" ? await upload(h) : undefined;
     const body = !internal && !h.read ? (await h.bytes(4 * 1024 * 1024)).toString("base64") : "";
-    await this.apps.use(app, async (fresh, active) => {
-      const { release, engine } = active;
-      const { artifact, manifest } = release;
-      const route = internal ? null : findRoute(manifest, h);
-      let identity = this.identity(h, fresh);
-      const needsLogin = fresh.policy.mode !== "public" || manifest.requireSignIn;
-      if (needsLogin && !identity?.isSignedIn) {
-        if (!route && !internal && h.read)
-          return h.redirect("/_pk/login?return=" + encodeURIComponent(path + h.url.search));
-        throw new Problem(401, "Sign in to continue.", "login_required");
+    const store = this.apps.store;
+    const check = (fresh: App, manifest: Manifest, identity: Identity | null) => {
+      if (!h.mode.local && h.host !== fresh.slug + "." + store.config.domain)
+        ensure(store.lookupHost(h.host)?.id === fresh.id, "App unavailable.", 404);
+      if (fresh.policy.mode !== "public" || manifest.requireSignIn)
+        ensure(identity?.isSignedIn, "Sign in to continue.", 401, "login_required");
+    };
+    const fresh = this.apps.current(app);
+    const manifest = store.manifest(fresh);
+    const route = internal ? null : findRoute(manifest, h);
+    let identity = this.identity(h, fresh);
+    if (
+      !route &&
+      !internal &&
+      h.read &&
+      (fresh.policy.mode !== "public" || manifest.requireSignIn) &&
+      !identity?.isSignedIn
+    )
+      return h.redirect("/_pk/login?return=" + encodeURIComponent(path + h.url.search));
+    check(fresh, manifest, identity);
+    if (path === "/_pk/session" && h.read) {
+      if (!identity) {
+        ensure(h.headers["x-pierkit"] === "1", "Set X-Pierkit: 1.");
+        this.apps.store.limit("guest:" + h.ip, 100, 60);
+        identity = this.auth.guest(h, fresh);
       }
-      if (path === "/_pk/session" && h.read) {
-        if (!identity) {
-          ensure(h.headers["x-pierkit"] === "1", "Set X-Pierkit: 1.");
-          this.apps.store.limit("guest:" + h.ip, 100, 60);
-          identity = this.auth.guest(h, fresh);
-        }
-        return h.json({
-          identity,
-          dev: h.mode.local,
-          tools: agentTools(manifest),
-          version: fresh.version,
-        });
-      }
-      if (path === "/_pk/events" && method === "GET") {
-        ensure(identity, "Sign in required.", 401, "login_required");
-        return this.subscribe(h, fresh, identity);
-      }
-      if (rpc || file) {
-        ensure(identity, "Start a session first.", 401, "login_required");
-        this.apps.store.limit("app:" + fresh.id + ":" + h.ip, 600, 60);
-        if (file) {
+      return h.json({
+        identity,
+        dev: h.mode.local,
+        tools: agentTools(manifest),
+        version: fresh.version,
+      });
+    }
+    if (path === "/_pk/events" && method === "GET") {
+      ensure(identity, "Sign in required.", 401, "login_required");
+      return this.subscribe(h, fresh, identity);
+    }
+    if (rpc || file || route) {
+      if (internal) ensure(identity, "Start a session first.", 401, "login_required");
+      store.limit("app:" + fresh.id + ":" + h.ip, 600, 60);
+      if (file) {
+        return this.apps.withDatabase(fresh, (current, db) => {
+          const identity = this.identity(h, current);
+          const manifest = store.manifest(current);
+          check(current, manifest, identity);
+          ensure(identity, "Start a session first.", 401, "login_required");
           if (uploadBody) {
             ensure(identity.isSignedIn || manifest.guestUploads, "Guest uploads are disabled.", 403);
-            this.apps.store.limit("upload:" + fresh.id + ":" + h.ip, 30, 60);
+            store.limit("upload:" + current.id + ":" + h.ip, 30, 60);
           }
-          const changed = files(h, engine.db, file[1], uploadBody, identity);
-          this.apps.store.count(fresh.id, changed);
-          if (changed) this.apps.signal(fresh, "change");
-          return;
-        }
-        ensure(method === "POST" && rpc, "Use POST.", 405);
-        record(payload);
-        const value = await this.apps.invoke(fresh, active, {
-          group: rpc[1] as Group,
-          name: rpc[2],
-          args: payload,
-          identity,
+          const changed = files(h, db, file[1], uploadBody, identity);
+          store.count(current.id, changed);
+          if (changed) this.apps.signal(current, "change");
         });
-        return h.json({ value });
       }
-      if (route) {
-        this.apps.store.limit("app:" + fresh.id + ":" + h.ip, 600, 60);
+      if (rpc) {
+        ensure(method === "POST", "Use POST.", 405);
+      }
+      return this.apps.use(fresh, async (fresh, active) => {
+        const manifest = active.engine.manifest;
+        const identity = this.identity(h, fresh);
+        check(fresh, manifest, identity);
+        if (rpc) {
+          ensure(identity, "Start a session first.", 401, "login_required");
+          record(payload);
+          const value = await this.apps.invoke(fresh, active, {
+            group: rpc[1] as Group,
+            name: rpc[2],
+            args: payload,
+            identity,
+          });
+          return h.json({ value });
+        }
+        const route = findRoute(manifest, h);
+        ensure(route, "Route not found.", 404);
         const value = await this.apps.invoke(fresh, active, {
           group: "endpoints",
           name: route.name,
@@ -246,24 +268,23 @@ export class Serving {
           },
         });
         return respond(h, value as WireResponse);
-      }
-      ensure(h.read, "Route not found.", 404);
-      if (path === "/_pk/client.js" || path === "/_pk/style.css") {
-        if (h.search.get("v") !== fresh.version)
-          return h.text("Version changed. Refresh this page.", 409);
-        return path.endsWith(".js")
-          ? h.send(200, "text/javascript; charset=utf-8", artifact.client)
-          : h.send(200, "text/css; charset=utf-8", artifact.css);
-      }
-      ensure(!internal, "Route not found.", 404);
-      const asset = own(artifact.assets, path.slice(1));
-      if (asset !== undefined)
-        return h.send(200, ASSET_TYPES[extname(path).toLowerCase()], Buffer.from(asset, "base64"));
-      if (path === "/favicon.ico") return h.send(204, "image/x-icon", "");
-      const icon = artifact.assets["favicon.svg"] ? '<link rel="icon" href="/favicon.svg">' : "";
-      h.html(
-        `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(manifest.name)}</title>${icon}<link rel="stylesheet" href="/_pk/style.css?v=${fresh.version}"><script defer src="/_pk/client.js?v=${fresh.version}"></script></head><body style="margin:0"><div id="app"></div></body></html>`,
-      );
-    });
+      });
+    }
+    ensure(h.read, "Route not found.", 404);
+    if (path === "/_pk/client.js" || path === "/_pk/style.css") {
+      if (h.search.get("v") !== fresh.version) return h.text("Version changed. Refresh this page.", 409);
+      return path.endsWith(".js")
+        ? h.send(200, "text/javascript; charset=utf-8", store.bundle(fresh, "client"))
+        : h.send(200, "text/css; charset=utf-8", store.bundle(fresh, "css"));
+    }
+    ensure(!internal, "Route not found.", 404);
+    const asset = store.asset(fresh, path.slice(1));
+    if (asset !== null)
+      return h.send(200, ASSET_TYPES[extname(path).toLowerCase()], Buffer.from(asset, "base64"));
+    if (path === "/favicon.ico") return h.send(204, "image/x-icon", "");
+    const icon = store.asset(fresh, "favicon.svg") ? '<link rel="icon" href="/favicon.svg">' : "";
+    h.html(
+      `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(manifest.name)}</title>${icon}<link rel="stylesheet" href="/_pk/style.css?v=${fresh.version}"><script defer src="/_pk/client.js?v=${fresh.version}"></script></head><body style="margin:0"><div id="app"></div></body></html>`,
+    );
   }
 }

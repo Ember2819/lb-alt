@@ -97,6 +97,7 @@ export const settings = z
     network: z.boolean().default(true),
     maxApps: z.number().int().min(1).max(5000).default(100),
     maxWarm: z.number().int().min(1).max(100).default(8),
+    workerIdleSeconds: z.number().int().min(0).max(3600).optional(),
     databaseMiB: z.number().int().min(1).max(102400).default(512),
     history: z.number().int().min(1).max(50).default(5),
     sessionHours: z.number().int().min(1).max(2160).default(168),

@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import type { Archive, Artifact } from "../runtime/artifact.js";
+import { assetName, type Archive, type Artifact } from "../runtime/artifact.js";
 import { digest, random, seal, unseal } from "../runtime/crypto.js";
 import { openDb } from "../runtime/database.js";
 import { checkManifest, ensure } from "../runtime/validation.js";
@@ -243,6 +243,33 @@ export class Store {
         .prepare("INSERT OR REPLACE INTO sources VALUES(?,?,?)")
         .run(id, version, Buffer.from(JSON.stringify(source)));
     this.audit(release.author, "deploy", slug + "@" + version);
+  }
+  manifest(app: App) {
+    const row = this.db
+      .prepare("SELECT manifest FROM releases WHERE app=? AND id=?")
+      .get(app.id, app.version);
+    ensure(row, "Version not found.", 404);
+    return checkManifest(JSON.parse(row.manifest as string));
+  }
+  // Extract only the requested bundle. A warm backend never retains the
+  // frontend or base64 assets, which can account for most of a release.
+  private part(app: App, path: string) {
+    const row = this.db
+      .prepare(
+        "SELECT json_extract(CAST(artifact AS TEXT), ?) AS part FROM releases WHERE app=? AND id=?",
+      )
+      .get(path, app.id, app.version);
+    ensure(row, "Version not found.", 404);
+    return row.part as string | null;
+  }
+  bundle(app: App, name: "client" | "css" | "server") {
+    const code = this.part(app, "$." + name);
+    ensure(code !== null, "Missing app bundle.", 500);
+    return code;
+  }
+  asset(app: App, path: string) {
+    if (!assetName.safeParse(path).success) return null;
+    return this.part(app, '$.assets."' + path + '"');
   }
   release(app: App, id = app.version): Release {
     const row = this.db.prepare("SELECT * FROM releases WHERE app=? AND id=?").get(app.id, id);

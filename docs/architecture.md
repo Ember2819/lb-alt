@@ -7,8 +7,14 @@ Pierkit is for one Linux host with a trusted group of builders. It packages the 
 1. Wildcard DNS sends an application hostname to the server. For built-in HTTPS, Caddy asks a private listener whether a hostname belongs to the console, a live application or a verified alias. Only approved hosts qualify for on-demand certificates. The gateway checks the hostname on every request too.
 2. The console handles installation administration, credentials, releases, access, inspection and the CLI tarball. App hosts handle sign-in, public assets, typed procedure calls, file operations, custom HTTP endpoints and a server-sent events stream. An app endpoint never handles management traffic.
 3. Session tokens are opaque, host-bound, HttpOnly cookies. Hosted HTTPS uses the `__Host-` prefix. The host rechecks app access on each operation, including work queued behind changes to a deployment. Protected apps gate their client bundles, endpoints and files as well as their database calls.
-4. The service loads a checked release and an isolated SQLite connection for the app. The backend JavaScript runs in a Deno subprocess started without filesystem, environment, subprocess or network permissions. The trusted service validates its database, file and fetch messages. Application code never runs inside the Node.js control process.
+4. Static requests, session checks, subscriptions and file operations need no backend worker. For a handler call, the service loads the app's backend bundle and opens an isolated SQLite connection. The backend JavaScript runs in a Deno subprocess started without filesystem, environment, subprocess or network permissions. The trusted service validates its database, file and fetch messages. Application code never runs inside the Node.js control process.
 5. Calls to one app are serialized. An invocation gets a SQLite transaction, an authenticated identity when available, and that app's environment. On a committed change the gateway sends an invalidation event. Subscribed clients fetch fresh results. A release event reloads old clients. Other apps have their own queues, although all share host CPU, disk and memory.
+
+## Worker scheduling
+
+A shared queue admits one pending call per app in arrival order. A busy app's remaining requests wait in its own queue. Deployments use the same capacity for their temporary validation workers. Workers are never reassigned between apps. An idle worker can be closed and a fresh sandbox started in its place. The host checks access again when the app gets its turn.
+
+The normal worker count is bounded by `maxWarm`, two slots per available CPU, and one slot per 160 MiB after a 144 MiB gateway allowance, with a minimum of one slot. These are sizing estimates. The runtime checks available memory while busy, discounts reclaimable inactive file cache and rechecks limits on new work after inactivity. Under pressure it drops idle workers and temporarily lowers concurrency. See [resource allocation](operations.md#resource-allocation).
 
 ## Deployment and data
 
@@ -34,26 +40,28 @@ Guest/public access is independent of the right to deploy. The self-hosted servi
 
 These defaults target internal tools. Verify them against your workload before relying on them for a public service.
 
-| Resource                                    | Default or limit                                                                                       |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| App database, including uploads             | 512 MiB per app, configurable                                                                          |
-| App count, warm runtimes, retained releases | 100, 8, 5 respectively, configurable                                                                   |
-| Worker                                      | 96 MiB V8 old-space limit, idle eviction after about five minutes                                      |
-| Concurrent deployments                      | 3, subject to worker capacity                                                                          |
-| Queued calls per app                        | 64 including the current call                                                                          |
-| Handler wall time                           | 10 s for queries, mutations and upgrades, 30 s for actions and endpoints                               |
-| Bridge operations per call                  | 500, up to 64 outstanding                                                                              |
-| Outbound `fetch`                            | Up to 10 per call, public HTTPS on port 443, 20 s deadline, 2 MiB response, same-origin redirects only |
-| Deployment request                          | 20 MiB total JSON, compiled app up to 12 MiB, 256 static assets                                        |
-| Editable source                             | Up to 512 eligible files within the deployment request                                                 |
-| App schema                                  | 64 tables, 128 fields per table, 16 indexes per table, 8 columns per index                             |
-| Inputs, records and query pages             | 256 KiB per procedure input or record, up to 1,000 rows and 2 MiB per selection                        |
-| Procedure result                            | 2 MiB of JSON                                                                                          |
-| Custom endpoint body                        | 4 MiB incoming                                                                                         |
-| File uploads                                | 8 MiB each, 30 per minute per IP and app for browser uploads                                           |
-| App API traffic                             | 600 calls per minute per IP and app across procedures, endpoints and file operations                   |
-| Sessions and live updates                   | 100 new guest sessions per minute per IP, up to 100 concurrent streams per IP and 2,000 total          |
-| Logs                                        | 25 messages per invocation, 4,000 characters each, 250 recent entries per app                          |
-| Audit and usage                             | 10,000 recent audit events and roughly 90 days of aggregate usage, swept periodically                  |
+| Resource                                     | Default or limit                                                                                       |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| App database, including uploads              | 512 MiB per app, configurable                                                                          |
+| App count, worker ceiling, retained releases | 100, 8, 5 respectively, configurable                                                                   |
+| Worker                                       | 48, 64 or 96 MiB V8 old space depending on memory, automatic sleep                                     |
+| Concurrent deployments                       | 3, subject to worker capacity                                                                          |
+| Waiting for a worker                         | Up to 64 apps, 15 seconds per turn in the shared queue. Overload returns HTTP 503 with `Retry-After`   |
+| Buffered request bodies                      | Shared budget from 21 to 128 MiB based on container memory, including queued requests                  |
+| Queued calls per app                         | 64 including the current call                                                                          |
+| Handler wall time                            | 10 s for queries, mutations and upgrades, 30 s for actions and endpoints                               |
+| Bridge operations per call                   | 500, up to 64 outstanding                                                                              |
+| Outbound `fetch`                             | Up to 10 per call, public HTTPS on port 443, 20 s deadline, 2 MiB response, same-origin redirects only |
+| Deployment request                           | 20 MiB total JSON, compiled app up to 12 MiB, 256 static assets                                        |
+| Editable source                              | Up to 512 eligible files within the deployment request                                                 |
+| App schema                                   | 64 tables, 128 fields per table, 16 indexes per table, 8 columns per index                             |
+| Inputs, records and query pages              | 256 KiB per procedure input or record, up to 1,000 rows and 2 MiB per selection                        |
+| Procedure result                             | 2 MiB of JSON                                                                                          |
+| Custom endpoint body                         | 4 MiB incoming                                                                                         |
+| File uploads                                 | 8 MiB each, 30 per minute per IP and app for browser uploads                                           |
+| App API traffic                              | 600 calls per minute per IP and app across procedures, endpoints and file operations                   |
+| Sessions and live updates                    | 100 new guest sessions per minute per IP, up to 100 concurrent streams per IP and 2,000 total          |
+| Logs                                         | 25 messages per invocation, 4,000 characters each, 250 recent entries per app                          |
+| Audit and usage                              | 10,000 recent audit events and roughly 90 days of aggregate usage, swept periodically                  |
 
 SQLite operations run in the host process. Large scans, long migrations and busy apps can affect other applications. Reactive updates invalidate at the app level. There is no replicated state, failover, zero-downtime upgrade, background task queue or general-purpose container deployment. Place integrations that require arbitrary binaries, private network access or long-running jobs in a separate service with a suitable authentication boundary.

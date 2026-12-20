@@ -4,6 +4,7 @@ import { pipeline } from "node:stream/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { MAX_DEPLOY } from "../runtime/artifact.js";
 import { ensure, parse, Problem } from "../runtime/validation.js";
 import { type Identity } from "../sdk/protocol.js";
 import { Auth, scopeOf } from "./auth.js";
@@ -65,18 +66,34 @@ export class Gateway {
     this.manage = new Management(this.apps, (app) =>
       this.origin(mode.local ? "127.0.0.1" : app.slug + "." + settings.domain),
     );
+    // Keep a queued upload charged until dispatch finishes, including time
+    // spent waiting for a worker. Unknown-length bodies reserve their maximum.
+    let buffered = 0;
     this.server = createServer(
       { maxHeaderSize: 16384, headersTimeout: 15000, requestTimeout: 60_000 },
       (req, res) => {
         let h: Http;
+        let reserved = 0;
         try {
-          h = new Http(req, res, mode);
+          h = new Http(req, res, mode, (bytes) => {
+            const limit = Math.max(
+              MAX_DEPLOY + 1024 * 1024,
+              Math.min(128, this.apps.resources.memoryMiB / 12) * 1024 * 1024,
+            );
+            ensure(buffered + bytes <= limit, "Too many uploads. Try again shortly.", 503);
+            reserved += bytes;
+            buffered += bytes;
+          });
         } catch {
           res.writeHead(400);
           res.end("Invalid request.");
           return;
         }
-        void this.dispatch(h).catch((error) => h.fail(error));
+        void this.dispatch(h)
+          .catch((error) => h.fail(error))
+          .finally(() => {
+            buffered -= reserved;
+          });
       },
     );
     this.internal = createServer((req, res) => {
@@ -118,9 +135,20 @@ export class Gateway {
       return;
     }
     const guest = this.auth.session(h, app);
+    if (!guest?.isGuest) {
+      return this.apps.update(app, (fresh) => {
+        ensure(
+          fresh.status === "active" && identity.email && this.auth.allowed(fresh, identity.email),
+          "Access denied.",
+          403,
+        );
+        this.auth.issue(h, identity, fresh);
+        this.apps.signal(fresh, "change");
+      });
+    }
     await this.apps.use(app, async (fresh, active) => {
       ensure(identity.email && this.auth.allowed(fresh, identity.email), "Access denied.", 403);
-      if (guest?.isGuest && this.auth.session(h, fresh)?.userId === guest.userId) {
+      if (this.auth.session(h, fresh)?.userId === guest.userId) {
         await this.apps.invoke(fresh, active, {
           group: "upgrade",
           name: "",

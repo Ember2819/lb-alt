@@ -5,7 +5,13 @@ FROM base AS builder
 COPY package.json package-lock.json ./
 RUN npm ci --include=dev --ignore-scripts --no-audit --no-fund
 COPY . .
-RUN npm run package && npm prune --omit=dev --ignore-scripts --no-audit --no-fund
+# Limit peak memory on small VMs. Only the SDK needs type declarations.
+# npm test and CI still type-check the entire project.
+RUN node --max-old-space-size=96 --max-semi-space-size=2 node_modules/typescript/bin/tsc -p tsconfig.sdk.json --noCheck \
+    && GOMAXPROCS=2 node_modules/.bin/esbuild src/cli/*.ts src/runtime/*.ts src/host/*.ts \
+        --outbase=src --outdir=dist --platform=node --format=esm --target=es2024 \
+    && GOMAXPROCS=2 npm run package:assets \
+    && npm prune --offline --omit=dev --ignore-scripts --no-audit --no-fund
 
 FROM base AS server
 COPY --from=builder /opt/pierkit/node_modules ./node_modules

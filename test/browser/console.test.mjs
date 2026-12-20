@@ -126,6 +126,9 @@ test(
       await button("Done").click();
       await page.getByText("Read only", { exact: true }).waitFor();
       await screenshot(page, "tokens");
+      await page.getByRole("link", { name: "Server settings" }).click();
+      await page.getByRole("heading", { name: "Automatic resource allocation" }).waitFor();
+      await page.getByText("Release idle workers").waitFor();
       assert.deepEqual(errors, []);
     } catch (e) {
       console.error(

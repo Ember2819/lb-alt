@@ -46,8 +46,8 @@ export class Queue {
   }
 }
 
-export async function prepare(code: string, log: Logger) {
-  const worker = new Sandbox(log);
+export async function prepare(code: string, log: Logger, heapMiB = 96) {
+  const worker = new Sandbox(log, heapMiB);
   try {
     const manifest = checkManifest(await worker.execute({ type: "load", code }, 5000));
     return { worker, manifest };
@@ -68,9 +68,8 @@ export class Engine {
     public manifest: Manifest,
     logger: Logger,
     readonly network = true,
-    worker?: Sandbox,
+    private heapMiB = 96,
   ) {
-    this.worker = worker;
     this.log = (level, message) => {
       for (const value of this.activeSecrets)
         if (value.length) message = message.replaceAll(value, "[redacted]").slice(0, 4000);
@@ -78,6 +77,9 @@ export class Engine {
     };
   }
 
+  get running() {
+    return !!this.worker && !this.worker.closed;
+  }
   stop() {
     this.worker?.close();
     this.worker = undefined;
@@ -103,7 +105,7 @@ export class Engine {
     }
     if (this.manifest.requireSignIn) ensure(identity?.isSignedIn, "Sign in to continue.", 401);
     if (!this.worker || this.worker.closed) {
-      const { worker, manifest } = await prepare(this.code, this.log);
+      const { worker, manifest } = await prepare(this.code, this.log, this.heapMiB);
       if (JSON.stringify(manifest) !== JSON.stringify(this.manifest)) {
         worker.close();
         throw new Problem(

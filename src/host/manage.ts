@@ -44,7 +44,7 @@ export class Management {
   }
   private policy(app: App, policy: Policy, actor: Principal) {
     const next = normalizePolicy(policy);
-    if (next.mode === "public") validateAccess(next, this.store.release(app).manifest.requireSignIn);
+    if (next.mode === "public") validateAccess(next, this.store.manifest(app).requireSignIn);
     this.store.db.prepare("UPDATE apps SET policy=? WHERE id=?").run(JSON.stringify(next), app.id);
     this.store.db.prepare("DELETE FROM sessions WHERE scope=?").run(app.id);
     this.store.audit(actor.owner, "access." + next.mode, app.slug);
@@ -116,6 +116,7 @@ export class Management {
         emailProvider: provider(store.config),
         network: store.config.network,
         maxApps: store.config.maxApps,
+        resources: actor.role === "admin" ? this.apps.resources : undefined,
         history: store.config.history,
         databaseMiB: store.config.databaseMiB,
         tls: store.config.tls,
@@ -162,14 +163,14 @@ export class Management {
     const app = this.apps.get(actor, ref);
     if (!resource && h.read) {
       if (app.status === "terminated") return h.json(this.summary(app));
-      return this.apps.use(
+      return this.apps.withDatabase(
         app,
-        (fresh, { engine, release }) =>
+        (fresh, db) =>
           h.json({
             ...this.summary(fresh),
-            manifest: release.manifest,
-            stats: engine.db.stats(),
-            tables: engine.db.tables(),
+            manifest: store.manifest(fresh),
+            stats: db.stats(),
+            tables: db.tables(),
           }),
         true,
       );
@@ -286,22 +287,22 @@ export class Management {
       if (param === "export") {
         store.limit("export:" + actor.id, 10, 60);
         return this.snapshots.send(h, app.slug, (path) =>
-          this.apps.use(app, (_, { engine }) => exportDb(engine.db, path), true),
+          this.apps.withDatabase(app, (_, db) => exportDb(db, path), true),
         );
       }
-      return this.apps.use(
+      return this.apps.withDatabase(
         app,
-        (_, { engine }) => {
-          if (param === "tables") return h.json(engine.db.tables());
+        (_, db) => {
+          if (param === "tables") return h.json(db.tables());
           ensure(param === "rows", "Unknown database route.", 404);
           const table = h.search.get("table");
           const limit = h.number("limit", 50, 200);
           const offset = h.number("offset", 0);
           ensure(limit > 0, "Limit must be positive.");
-          if (table) return h.json({ rows: engine.db.rows(table, offset, limit), offset, limit });
+          if (table) return h.json({ rows: db.rows(table, offset, limit), offset, limit });
           let remaining = 200;
-          const tables = engine.db.tables().map(({ name, count }) => {
-            const rows = engine.db.rows(name, offset, Math.min(limit, remaining));
+          const tables = db.tables().map(({ name, count }) => {
+            const rows = db.rows(name, offset, Math.min(limit, remaining));
             remaining -= rows.length;
             return { name, count, rows, truncated: count > offset + rows.length };
           });
@@ -312,10 +313,10 @@ export class Management {
     }
     if (resource === "files") {
       const payload = post ? await upload(h) : undefined;
-      return this.apps.use(
+      return this.apps.withDatabase(
         app,
-        (fresh, { engine }) => {
-          if (files(h, engine.db, param, payload)) this.apps.signal(fresh, "change");
+        (fresh, db) => {
+          if (files(h, db, param, payload)) this.apps.signal(fresh, "change");
         },
         h.read,
       );

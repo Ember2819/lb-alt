@@ -39,7 +39,7 @@ function Console() {
   const [create, setCreate] = useState(false);
   const [cycle, setCycle] = useState(0);
   const [spinning, spin] = useState(false);
-  const { data: server, error } = useLoad<ServerInfo>("me", cycle);
+  const { data: server, error } = useLoad<ServerInfo>("me", cycle * 2 + Number(path === "/server"));
   const { data: apps, error: appsError } = useLoad<HostedApp[]>("apps", cycle);
   const refresh = () => {
     setCycle((v) => v + 1);

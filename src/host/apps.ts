@@ -8,6 +8,7 @@ import { Engine, prepare, Queue } from "../runtime/engine.js";
 import { ensure, parse, Problem } from "../runtime/validation.js";
 import type { Invocation } from "../sdk/protocol.js";
 import { normalizePolicy, policySchema, slug, validateAccess } from "./config.js";
+import { RuntimePool } from "./resources.js";
 import type { App, Principal, Release, Store } from "./store.js";
 
 const deployment = z.strictObject({
@@ -22,7 +23,7 @@ const deployment = z.strictObject({
   expected: z.string().optional(),
 });
 type Pending = { app: App; release: Release; env: string; source?: Archive };
-type Active = { engine: Engine; release: Release; touched: number };
+type Active = { engine: Engine };
 
 export function manages(actor: Principal, app: App) {
   return (
@@ -43,19 +44,18 @@ export function owner(actor: Principal) {
 export class Apps {
   readonly events = new EventEmitter();
   private queues = new Map<string, Queue>();
-  private warm = new Map<string, Active>();
+  private pool: RuntimePool<Engine>;
   private reserved = 0;
   private stopped = false;
   private timer: NodeJS.Timeout;
   constructor(readonly store: Store) {
     this.events.setMaxListeners(0);
     this.recover();
-    this.timer = setInterval(() => {
-      for (const [slug, active] of this.warm) {
-        if (active.touched < Date.now() - 5 * 60_000 && !this.queues.get(slug)?.size) this.evict(slug);
-      }
-      store.sweep();
-    }, 60_000).unref();
+    this.pool = new RuntimePool(store.config);
+    this.timer = setInterval(() => store.sweep(), 60_000).unref();
+  }
+  get resources() {
+    return this.pool.status;
   }
 
   private database(app: App) {
@@ -102,47 +102,16 @@ export class Apps {
       if (!queue.size) this.queues.delete(slug);
     }
   }
-  private evict(slug: string) {
-    this.warm.get(slug)?.engine.close();
-    this.warm.delete(slug);
-  }
-  private room(slug: string) {
-    if (this.warm.has(slug) || this.warm.size + this.reserved < this.store.config.maxWarm) return;
-    const oldest = [...this.warm.entries()]
-      .filter(([key]) => !this.queues.get(key)?.size)
-      .sort((a, b) => a[1].touched - b[1].touched)[0];
-    ensure(oldest, "All app workers are busy. Try again shortly.", 503);
-    this.evict(oldest[0]);
-  }
   private logging(app: string) {
     return (level: "info" | "warn" | "error", message: string) => this.store.log(app, level, message);
   }
-  private open(app: App): Active {
-    let active = this.warm.get(app.slug);
-    if (active && active.release.id !== app.version) {
-      this.evict(app.slug);
-      active = undefined;
+  private liveDatabase(app: App) {
+    const db = this.database(app);
+    if (db.db.prepare("SELECT version FROM activation").get()?.version !== app.version) {
+      db.close();
+      throw new Problem(503, "Deployment recovery required. Check disk space and restart the host.");
     }
-    if (!active) {
-      this.room(app.slug);
-      const release = this.store.release(app);
-      const db = this.database(app);
-      if (db.db.prepare("SELECT version FROM activation").get()?.version !== app.version) {
-        db.close();
-        throw new Problem(503, "Deployment recovery required. Check disk space and restart the host.");
-      }
-      const engine = new Engine(
-        db,
-        release.artifact.server,
-        release.manifest,
-        this.logging(app.id),
-        this.store.config.network,
-      );
-      active = { release, engine, touched: Date.now() };
-      this.warm.set(app.slug, active);
-    }
-    active.touched = Date.now();
-    return active;
+    return db;
   }
   private required(id: string) {
     const app = this.store.app(id);
@@ -161,122 +130,156 @@ export class Apps {
     ensure(actor.role !== "viewer", "Read-only token.", 403);
     const input = parse(deployment, raw);
     const artifact = checkArtifact(input.artifact);
-    return this.serial(input.name, async () => {
-      const existing = this.store.app(input.name);
-      if (existing) {
-        ensure(
-          input.id === existing.id && manages(actor, existing),
-          "This app name is taken. Use its bound project or choose a new name.",
-          409,
-        );
-        ensure(existing.status === "active", "Restore the app before deploying.", 409);
-        ensure(input.expiresIn === undefined, "Only new apps can have an expiry.", 409);
-        if (input.expected)
+    return this.serial(input.name, () =>
+      this.pool.run(input.name, async (slot, heapMiB) => {
+        const existing = this.store.app(input.name);
+        if (existing) {
           ensure(
-            input.expected === existing.version,
-            "Another version is live. Inspect and try again.",
+            input.id === existing.id && manages(actor, existing),
+            "This app name is taken. Use its bound project or choose a new name.",
             409,
           );
-      } else {
-        ensure(!input.id, "This project's binding does not exist on this host.", 404);
-        owner(actor);
-        ensure(
-          this.store.apps().length + this.reserved < this.store.config.maxApps,
-          "App limit reached.",
-          409,
-        );
-      }
-      if (input.policy || input.source || Object.keys(input.drop ?? {}).length) owner(actor);
-      const id = existing?.id ?? "app_" + random(15);
-      let policy: App["policy"] = input.policy
-        ? normalizePolicy(input.policy)
-        : (existing?.policy ?? { mode: "private", allow: [actor.owner] });
-      const previous = this.store.env(id);
-      const env = parse(secrets, { ...previous, ...input.env });
-      this.room(input.name);
-      ensure(this.reserved < 3, "Too many concurrent deploys.", 503);
-      this.reserved++;
-      let candidate: Engine | undefined;
-      let committed = false;
-      try {
-        const log = this.logging(id);
-        const { worker, manifest } = await prepare(artifact.server, log);
-        // Preflight workers use an empty environment. Never carry them into the live runtime.
-        worker.close();
-        if (local) policy = { mode: manifest.requireSignIn ? "signed" : "public", allow: [] };
-        validateAccess(policy, manifest.requireSignIn);
-        const now = Date.now();
-        const app: App = {
-          id,
-          slug: input.name,
-          title: manifest.name,
-          owner: existing?.owner ?? actor.owner,
-          maker: existing ? existing.maker : actor.role === "builder" ? actor.id : null,
-          status: "active",
-          policy,
-          version: "v_" + random(10),
-          created: existing?.created ?? now,
-          updated: now,
-          expiresAt: existing?.expiresAt ?? (input.expiresIn ? now + input.expiresIn * 3600000 : null),
-        };
-        const release: Release = {
-          id: app.version,
-          app: id,
-          manifest,
-          artifact,
-          created: now,
-          author: actor.owner + " via " + actor.name,
-          bytes: Buffer.byteLength(JSON.stringify(artifact)),
-        };
-        this.evict(app.slug);
-        candidate = new Engine(
-          this.database(app),
-          artifact.server,
-          manifest,
-          log,
-          this.store.config.network,
-        );
-        const pending: Pending = {
-          app,
-          release,
-          env: seal(this.store.key, "pending:" + id, env),
-          source: input.source,
-        };
-        this.store.db
-          .prepare("INSERT INTO pending VALUES(?,?)")
-          .run(app.slug, Buffer.from(JSON.stringify(pending)));
-        try {
-          candidate.db.migrate(manifest.schema, input.drop, app.version);
-        } catch (error) {
-          this.store.db.prepare("DELETE FROM pending WHERE slug=?").run(app.slug);
-          throw error;
+          ensure(existing.status === "active", "Restore the app before deploying.", 409);
+          ensure(input.expiresIn === undefined, "Only new apps can have an expiry.", 409);
+          if (input.expected)
+            ensure(
+              input.expected === existing.version,
+              "Another version is live. Inspect and try again.",
+              409,
+            );
+        } else {
+          ensure(!input.id, "This project's binding does not exist on this host.", 404);
+          owner(actor);
+          ensure(
+            this.store.apps().length + this.reserved < this.store.config.maxApps,
+            "App limit reached.",
+            409,
+          );
         }
-        this.activate(pending);
-        this.warm.set(app.slug, { engine: candidate, release, touched: now });
-        committed = true;
-        this.signal(app, "version");
-        return app;
-      } finally {
-        if (!committed) candidate?.close();
-        this.reserved--;
-      }
-    });
+        if (input.policy || input.source || Object.keys(input.drop ?? {}).length) owner(actor);
+        const id = existing?.id ?? "app_" + random(15);
+        let policy: App["policy"] = input.policy
+          ? normalizePolicy(input.policy)
+          : (existing?.policy ?? { mode: "private", allow: [actor.owner] });
+        const previous = this.store.env(id);
+        const env = parse(secrets, { ...previous, ...input.env });
+        ensure(this.reserved < 3, "Too many concurrent deploys.", 503);
+        this.reserved++;
+        let candidate: AppDatabase | undefined;
+        try {
+          const log = this.logging(id);
+          slot.value?.close();
+          slot.value = undefined;
+          const { worker, manifest } = await prepare(artifact.server, log, heapMiB);
+          // Preflight workers use an empty environment. Never carry them into the live runtime.
+          worker.close();
+          if (local) policy = { mode: manifest.requireSignIn ? "signed" : "public", allow: [] };
+          validateAccess(policy, manifest.requireSignIn);
+          const now = Date.now();
+          const app: App = {
+            id,
+            slug: input.name,
+            title: manifest.name,
+            owner: existing?.owner ?? actor.owner,
+            maker: existing ? existing.maker : actor.role === "builder" ? actor.id : null,
+            status: "active",
+            policy,
+            version: "v_" + random(10),
+            created: existing?.created ?? now,
+            updated: now,
+            expiresAt: existing?.expiresAt ?? (input.expiresIn ? now + input.expiresIn * 3600000 : null),
+          };
+          const release: Release = {
+            id: app.version,
+            app: id,
+            manifest,
+            artifact,
+            created: now,
+            author: actor.owner + " via " + actor.name,
+            bytes: Buffer.byteLength(JSON.stringify(artifact)),
+          };
+          candidate = this.database(app);
+          const pending: Pending = {
+            app,
+            release,
+            env: seal(this.store.key, "pending:" + id, env),
+            source: input.source,
+          };
+          this.store.db
+            .prepare("INSERT INTO pending VALUES(?,?)")
+            .run(app.slug, Buffer.from(JSON.stringify(pending)));
+          try {
+            candidate.migrate(manifest.schema, input.drop, app.version);
+          } catch (error) {
+            this.store.db.prepare("DELETE FROM pending WHERE slug=?").run(app.slug);
+            throw error;
+          }
+          this.activate(pending);
+          this.signal(app, "version");
+          return app;
+        } finally {
+          candidate?.close();
+          this.reserved--;
+        }
+      }),
+    );
   }
 
-  /** A request queued behind a deploy or revocation must re-check the fresh app. */
-  async use<T>(
+  current(app: App, allowArchived = false) {
+    const fresh = this.required(app.id);
+    ensure(
+      fresh.status === "active" || (allowArchived && fresh.status === "archived"),
+      "App unavailable.",
+      410,
+    );
+    ensure(
+      !this.store.db.prepare("SELECT 1 FROM pending WHERE slug=?").get(app.slug),
+      "Deployment recovery required. Check disk space and restart the host.",
+      503,
+    );
+    return fresh;
+  }
+  /** Re-check the app after both queues. Only handler calls need a worker. */
+  async use<T>(app: App, fn: (fresh: App, active: Active) => T | Promise<T>): Promise<T> {
+    return this.serial(app.slug, () =>
+      this.pool.run(app.slug, async (slot, heapMiB) => {
+        const fresh = this.current(app);
+        if (!slot.value) {
+          const code = this.store.bundle(fresh, "server");
+          const manifest = this.store.manifest(fresh);
+          slot.value = new Engine(
+            this.liveDatabase(fresh),
+            code,
+            manifest,
+            this.logging(fresh.id),
+            this.store.config.network,
+            heapMiB,
+          );
+        }
+        try {
+          return await fn(fresh, { engine: slot.value });
+        } finally {
+          if (!slot.value.running) {
+            slot.value.close();
+            slot.value = undefined;
+          }
+        }
+      }),
+    );
+  }
+  async withDatabase<T>(
     app: App,
-    fn: (fresh: App, active: Active) => T | Promise<T>,
+    fn: (fresh: App, db: AppDatabase) => T | Promise<T>,
     allowArchived = false,
-  ): Promise<T> {
+  ) {
     return this.serial(app.slug, async () => {
-      const fresh = this.required(app.id);
-      ensure(
-        fresh.status === "active" || (allowArchived && fresh.status === "archived"),
-        "App unavailable.",
-        410,
-      );
-      return fn(fresh, this.open(fresh));
+      const fresh = this.current(app, allowArchived);
+      const db = this.liveDatabase(fresh);
+      try {
+        return await fn(fresh, db);
+      } finally {
+        db.close();
+      }
     });
   }
   async update<T>(app: App, fn: (fresh: App) => T) {
@@ -314,7 +317,7 @@ export class Apps {
           409,
         );
       } else ensure(status !== fresh.status, "Invalid lifecycle transition.", 409);
-      this.evict(fresh.slug);
+      this.pool.evict(fresh.slug);
       this.store.transaction(() => {
         this.store.db
           .prepare("UPDATE apps SET status=?,updated=? WHERE id=?")
@@ -338,6 +341,6 @@ export class Apps {
     this.stopped = true;
     clearInterval(this.timer);
     await Promise.all([...this.queues.values()].map((q) => q.drain()));
-    for (const slug of this.warm.keys()) this.evict(slug);
+    this.pool.close();
   }
 }
