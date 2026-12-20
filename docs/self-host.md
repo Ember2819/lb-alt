@@ -13,7 +13,7 @@ There is no sizing prompt. The installer detects RAM, and the runtime adapts to 
 ```sh
 sudo apt-get update
 sudo apt-get install -y git ca-certificates
-git clone https://github.com/Ember2819/lb-alt.git pierkit
+git clone https://github.com/Ember2819/pierkit.git
 cd pierkit
 ```
 

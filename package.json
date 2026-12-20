@@ -4,10 +4,10 @@
   "description": "Self-hosted full-stack TypeScript apps for teams and their agents.",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Ember2819/lb-alt.git"
+    "url": "git+https://github.com/Ember2819/pierkit.git"
   },
-  "homepage": "https://github.com/Ember2819/lb-alt#readme",
-  "bugs": "https://github.com/Ember2819/lb-alt/issues",
+  "homepage": "https://github.com/Ember2819/pierkit#readme",
+  "bugs": "https://github.com/Ember2819/pierkit/issues",
   "license": "MIT",
   "private": true,
   "type": "module",

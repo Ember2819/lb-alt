@@ -22,7 +22,7 @@ Pierkit sizes itself automatically. Idle apps release their backend workers, and
 4. **Clone Pierkit and run the installer** on your VM.
 
 ```sh
-git clone https://github.com/Ember2819/lb-alt.git pierkit
+git clone https://github.com/Ember2819/pierkit.git
 cd pierkit
 sudo ./install.sh
 ```
