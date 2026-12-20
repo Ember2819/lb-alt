@@ -1,0 +1,71 @@
+{
+  "name": "pierkit",
+  "version": "0.1.0",
+  "description": "Self-hosted full-stack TypeScript apps for teams and their agents.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ember2819/lb-alt.git"
+  },
+  "homepage": "https://github.com/Ember2819/lb-alt#readme",
+  "bugs": "https://github.com/Ember2819/lb-alt/issues",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.16.0"
+  },
+  "bin": {
+    "pierkit": "./dist/cli/main.js"
+  },
+  "exports": {
+    "./client": "./dist/sdk/client.js",
+    "./server": "./dist/sdk/server.js"
+  },
+  "files": [
+    "dist/cli",
+    "dist/host",
+    "dist/sdk",
+    "dist/runtime",
+    "dist/ui",
+    "templates",
+    "docs",
+    "assets/icon.svg",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "AGENTS.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/build.mjs",
+    "check": "tsc --noEmit",
+    "format": "prettier --write src scripts templates test docs *.md",
+    "format:check": "prettier --check src scripts templates test docs *.md",
+    "test": "npm run build && node --test --test-concurrency=2 test/*.test.mjs",
+    "test:browser": "node --test test/browser/*.test.mjs",
+    "test:package": "node scripts/test-package.mjs",
+    "package": "npm run build && node scripts/package.mjs",
+    "start": "node dist/host/main.js"
+  },
+  "dependencies": {
+    "@tailwindcss/oxide": "4.3.5",
+    "commander": "15.1.0",
+    "deno": "2.9.9",
+    "esbuild": "0.28.2",
+    "ignore": "7.0.18",
+    "ipaddr.js": "2.5.0",
+    "jose": "6.3.1",
+    "nodemailer": "10.6.8",
+    "preact": "10.29.8",
+    "tailwindcss": "4.3.5",
+    "typescript": "6.0.3",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@fontsource-variable/geist": "5.3.1",
+    "@fontsource-variable/geist-mono": "5.3.1",
+    "@types/node": "24.19.5",
+    "@types/nodemailer": "8.0.2",
+    "lucide-preact": "1.94.0",
+    "playwright-core": "1.66.1",
+    "prettier": "3.10.3"
+  }
+}

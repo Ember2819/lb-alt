@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+# Server-side operations. The npm CLI is for developers and agents.
+set -Eeuo pipefail
+umask 077
+usage() {
+  cat <<'HELP'
+Usage: sudo ./pierkit COMMAND
+  status               Show the running services and console URL
+  doctor               Check the database, isolated backend, email provider and DNS
+  email                Change the hosted sign-in provider or mail relay
+  token [name]         Print a new 90-day builder token once
+  ca                   Print the internal CA certificate in PEM format
+  logs [app|caddy]     Follow container logs
+  stop | start         Stop or start the installation
+  restart              Re-read host.json and recreate the services
+  backup [directory]   Make a consistent offline backup and resume service
+  restore FILE --yes   Restore a trusted backup, retaining the old installation
+  upgrade              Back up and rebuild from the current checkout
+HELP
+}
+fail() { echo "$*" >&2; exit 1; }
+action=${1:-help}
+if [[ $action == --help || $action == help ]]; then usage; exit; fi
+if [[ $(id -u) != 0 ]]; then exec sudo -- "$0" "$@"; fi
+shift
+original_dir=$PWD
+cd "$(dirname "$(realpath "$0")")"
+export PIERKIT_STATE=${PIERKIT_STATE:-/var/lib/pierkit}
+state=$PIERKIT_STATE
+[[ "$state" == /* && "$state" != / && "$state" != *:* && "$state" != *..* && ! -L $state ]] || fail "Invalid state directory."
+image=pierkit-local:current
+config=$state/config/host.json
+backup_dir=${PIERKIT_BACKUPS:-/var/backups/pierkit}
+absolute() {
+  if [[ "$1" == /* ]]; then realpath -m "$1"; else realpath -m "$original_dir/$1"; fi
+}
+if [[ $action != status && $action != logs && $action != ca ]]; then
+  exec 9>/run/lock/pierkit.lock
+  flock -n 9 || fail "Another Pierkit operation is running."
+fi
+setup() {
+  local -a tty=() mount=(-u 0:0 -v "$state/config:/settings")
+  if [[ $1 == create ]]; then tty=(-it); elif [[ $1 == import ]]; then tty=(-i)
+  else mount=(-u 1000:1000 -v "$config:/settings/host.json:ro"); fi
+  docker run --rm "${tty[@]}" "${mount[@]}" --security-opt=no-new-privileges --cap-drop ALL \
+    "$image" node dist/host/setup.js "$@"
+}
+configure() {
+  [[ -s "$config" ]] || fail "No server config. Run sudo ./install.sh."
+  chown 1000:1000 "$config"
+  chmod 0400 "$config"
+  local settings
+  settings=$(setup print)
+  read -r domain tls PIERKIT_ADMIN <<< "$settings"
+  [[ -n $domain && -n $tls && -n $PIERKIT_ADMIN ]] || fail "Invalid server config."
+  export PIERKIT_ADMIN PIERKIT_TLS_DIRECTIVE=""
+  overlay=deploy/edge.yaml
+  case "$tls" in
+    internal) export PIERKIT_TLS_DIRECTIVE="issuer internal" ;;
+    external) overlay=deploy/external.yaml ;;
+    public) ;;
+    *) fail "Invalid TLS mode." ;;
+  esac
+}
+compose() { docker compose -p pierkit -f compose.yaml -f "$overlay" "$@"; }
+build() { docker build --pull -t "$image" .; }
+up() {
+  compose up --detach --no-build --remove-orphans --wait --wait-timeout 100 "$@"
+}
+summary() {
+  echo "Console   https://console.$domain"
+  echo "Wildcard  *.$domain → this VM"
+  if [[ $tls == internal ]]; then
+    echo "Trust the private CA on each client. Export it with sudo ./pierkit ca > pierkit-ca.crt"
+  elif [[ $tls == external ]]; then
+    echo "Forward HTTPS to 127.0.0.1:8787 and preserve Host. Overwrite X-Pierkit-IP with the client IP."
+  fi
+  echo "CLI       npm install --global --ignore-scripts https://console.$domain/pierkit.tgz"
+  echo "Agents    https://console.$domain/agents.md"
+}
+prepare_state() {
+  install -d -m 0700 "$state" "$state/config" "$state/caddy"
+  install -d -o 1000 -g 1000 -m 0700 "$state/data"
+}
+backup() (
+  set -Eeuo pipefail
+  local dest tmp final running
+  dest=$(absolute "${1:-$backup_dir}")
+  [[ "$dest/" != "$state/"* ]] || fail "Back up outside $state."
+  mkdir -p -- "$dest"
+  tmp=$(mktemp "$dest/.pierkit-XXXXXX")
+  final="$dest/pierkit-$(date -u +%Y%m%dT%H%M%SZ)-${tmp##*-}.tar.gz"
+  running=$(compose ps --status running --quiet)
+  # Called by the EXIT trap, including when tar fails.
+  # shellcheck disable=SC2317
+  cleanup() {
+    rm -f -- "$tmp"
+    if [[ -n $running ]]; then compose start --wait; fi
+  }
+  trap cleanup EXIT
+  if [[ -n $running ]]; then compose stop; fi
+  tar -C "$state" -czf "$tmp" config data caddy
+  gzip -t "$tmp"
+  mv -- "$tmp" "$final"
+  echo "Backup written to $final"
+)
+restore() (
+  local file stage previous
+  file=$(absolute "$1")
+  [[ -f $file ]] || fail "Backup not found."
+  stage=$(mktemp -d "$state.restore.XXXXXX")
+  trap 'rm -rf -- "$stage"' EXIT
+  tar -C "$stage" --no-same-owner -xzf "$file" config data caddy
+  [[ -s "$stage/config/host.json" && -s "$stage/data/control.sqlite" ]] || fail "Incomplete backup."
+  [[ -z $(find "$stage" ! -type d ! -type f -print -quit) ]] || fail "Unexpected files in backup."
+  chown -R 1000:1000 "$stage/data" "$stage/config/host.json"
+  docker run --rm --network none -u 1000:1000 -v "$stage/config/host.json:/settings/host.json:ro" "$image" node dist/host/setup.js print >/dev/null
+  if [[ -e $config ]]; then configure; compose down; fi
+  if [[ -d $state ]]; then
+    previous="$state.previous.$(date -u +%Y%m%dT%H%M%SZ)"
+    [[ ! -e $previous ]] || fail "A previous installation is already at $previous."
+    mv -- "$state" "$previous"
+    echo "Previous installation kept at $previous"
+  fi
+  mv -- "$stage" "$state"
+  trap - EXIT
+  configure
+  up
+  summary
+)
+case "$action" in
+  install)
+    source_config="" restore_file="" verify=yes
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --config) source_config=$(absolute "${2:?missing config path}"); shift 2 ;;
+        --restore) restore_file=$(absolute "${2:?missing backup path}"); shift 2 ;;
+        --skip-email-check) verify=no; shift ;;
+        *) fail "Unknown install flag $1" ;;
+      esac
+    done
+    if [[ -n $restore_file ]]; then
+      [[ ! -e "$state" && -z $source_config ]] || fail "Use ./pierkit restore FILE --yes for an existing installation."
+      build
+      restore "$restore_file"
+      exit
+    fi
+    [[ -z $source_config || ! -e $config ]] || fail "Existing host.json preserved. Edit it and run ./pierkit restart."
+    prepare_state
+    build
+    if [[ ! -e $config ]]; then
+      if [[ -n $source_config ]]; then setup import < "$source_config"
+      else setup create; fi
+    fi
+    configure
+    if [[ $verify == yes ]]; then setup verify; fi
+    up
+    summary
+    ;;
+  restore)
+    [[ $# == 2 && $2 == --yes ]] || fail "Use sudo ./pierkit restore BACKUP.tar.gz --yes with a trusted backup."
+    restore "$1" ;;
+  ca)
+    file="$state/caddy/caddy/pki/authorities/local/root.crt"
+    if [[ ! -s "$file" ]]; then
+      configure
+      [[ "$tls" == internal ]] || fail "A local CA is only available in internal TLS mode."
+      # First boot can predate Caddy's first handshake. Trigger one only on loopback.
+      if command -v curl >/dev/null; then
+        curl --insecure --silent --show-error --noproxy '*' --max-time 10 \
+          --resolve "console.$domain:443:127.0.0.1" "https://console.$domain/" -o /dev/null
+      fi
+    fi
+    [[ -s "$file" ]] || fail "No local CA yet. Visit the console first in internal TLS mode."
+    cat "$file" ;;
+  *)
+    configure
+    case "$action" in
+      status) compose ps; summary ;;
+      doctor)
+        compose exec -T -e PIERKIT_CONFIG=/etc/pierkit/host.json app node dist/host/setup.js doctor
+        for host in "console.$domain" "probe-$RANDOM.$domain"; do
+          getent ahosts "$host" | head -n 1 || echo "Check DNS for $host from your client network."
+        done
+        summary ;;
+      email)
+        stage=$(mktemp -d "$state/email.XXXXXX")
+        trap 'rm -rf -- "$stage"' EXIT
+        chown 1000:1000 "$stage"
+        docker run --rm -it -u 1000:1000 --security-opt=no-new-privileges --cap-drop ALL \
+          -v "$config:/settings/host.json:ro" -v "$stage:/new" "$image" node dist/host/setup.js email
+        mv -f -- "$stage/host.json" "$config"
+        up --force-recreate
+        echo "Email provider updated. Sign in once to confirm delivery."
+        ;;
+      token) compose exec -T -e PIERKIT_CONFIG=/etc/pierkit/host.json app node dist/host/setup.js token "${1:-Server builder}" ;;
+      logs) compose logs --tail 120 --follow "$@" ;;
+      stop) compose stop ;;
+      start) up ;;
+      restart) up --force-recreate ;;
+      backup) backup "$@" ;;
+      upgrade) backup; build; configure; up --force-recreate; summary ;;
+      *) usage; exit 1 ;;
+    esac ;;
+esac

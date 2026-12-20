@@ -1,0 +1,9 @@
+{
+  "domain": "apps.example.com",
+  "admins": ["operator@example.com"],
+  "tls": "public",
+  "workos": {
+    "clientId": "client_REPLACE_ME",
+    "apiKey": "sk_REPLACE_ME"
+  }
+}

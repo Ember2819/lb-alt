@@ -1,0 +1,27 @@
+{
+	admin off
+	email {$PIERKIT_ADMIN}
+	skip_install_trust
+	servers {
+		strict_sni_host on
+	}
+	on_demand_tls {
+		ask http://app:8788/allow
+	}
+}
+
+https:// {
+	tls {
+		on_demand
+		{$PIERKIT_TLS_DIRECTIVE}
+	}
+	encode zstd gzip
+	reverse_proxy app:8787 {
+		header_up X-Pierkit-IP {remote_host}
+	}
+}
+
+http://:8090 {
+	bind 127.0.0.1
+	reverse_proxy app:8788
+}
