@@ -2,7 +2,7 @@
 
 ## Report a vulnerability
 
-Use the repository's **Security** tab and **Report a vulnerability** if private reporting is available. Otherwise contact the repository owner privately through a verified channel. When the project is public and no private channel is available, open an issue requesting one without posting technical details. Never attach live credentials, customer data or backups.
+On the repository's **Security** tab, select **Report a vulnerability** if available. Otherwise contact the repository owner privately through a verified channel. If neither option is available, open an issue requesting a private channel without posting technical details. Never attach live credentials, customer data or backups.
 
 Include the affected revision, runtime, operating system, the permission level involved, the observed impact and a minimal reproduction using dummy data on a disposable installation. Please test only on systems you own or have permission to test.
 

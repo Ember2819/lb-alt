@@ -19,7 +19,7 @@ Pierkit sizes itself automatically. Idle apps release their backend workers, and
 1. **Point a wildcard at the VM.** Add an A record for `*.apps.example.com`. To serve `requests.example.com` directly, use `*.example.com` instead. Add AAAA only if IPv6 reaches the VM. The wildcard covers `console` and every app. The apex can keep serving your website.
 2. **Choose HTTPS.** For automatic public certificates, forward TCP ports 80 and 443 to the VM. For a LAN or VPN, use internal wildcard DNS and choose `internal`. An existing HTTPS proxy on the VM can use `external`.
 3. **Get a hosted email login.** In the [WorkOS dashboard](https://dashboard.workos.com), enable [Magic Auth](https://workos.com/docs/authkit/magic-auth), allow sign-ups, and leave [WorkOS email delivery](https://workos.com/docs/email) enabled. Copy the client ID and secret API key from that environment. [AuthKit offers a free tier](https://workos.com/authkit). No mail server, sending domain or OAuth callback is required for email codes. You can also use Resend or an existing SMTP relay.
-4. **Run the installer** from a trusted checkout. While this repository is private, clone using an account with access.
+4. **Clone Pierkit and run the installer** on your VM.
 
 ```sh
 git clone https://github.com/Ember2819/lb-alt.git pierkit

@@ -17,7 +17,7 @@ git clone https://github.com/Ember2819/lb-alt.git pierkit
 cd pierkit
 ```
 
-Private repositories require an authorized Git credential or SSH key. Keep the checkout under a trusted administrator's control. The installer runs as root. It uses the Docker repository for [Debian](https://docs.docker.com/engine/install/debian/) or [Ubuntu](https://docs.docker.com/engine/install/ubuntu/) and checks the repository signing key before enabling it. With Docker already installed, supply a working modern Docker Engine and Compose plugin with `up --wait`, `start --wait` and healthcheck `start_interval` support. Use the official Docker packages if a distro release is too old.
+Keep the checkout under a trusted administrator's control. The installer runs as root. It uses the Docker repository for [Debian](https://docs.docker.com/engine/install/debian/) or [Ubuntu](https://docs.docker.com/engine/install/ubuntu/) and checks the repository signing key before enabling it. With Docker already installed, supply a working modern Docker Engine and Compose plugin with `up --wait`, `start --wait` and healthcheck `start_interval` support. Use the official Docker packages if a distro release is too old.
 
 Allow outbound DNS and HTTPS to fetch Docker images, npm packages, certificates and hosted email APIs. The VM needs outbound access to the selected mail relay if you choose SMTP. No inbound mail ports are needed. Set a firewall on the upstream router or Proxmox too. Review [Docker's packet filtering rules](https://docs.docker.com/engine/network/packet-filtering-firewalls/) when using published container ports.
 
