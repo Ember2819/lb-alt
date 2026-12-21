@@ -159,7 +159,7 @@ export function App() {
 
 `client.query(name, args)`, `client.mutate(name, args)` and `client.action(name, args)` return promises. `client.useMutation(name)` and `client.useAction(name)` return stable async callbacks. `client.useQuery` returns `undefined` while loading, then the result, and throws on error. `client.useQueryState` returns `{ data, error, loading, refresh }`. Keep loading and empty states separate. `ErrorBoundary` accepts a `fallback(error)` renderer.
 
-The SDK starts after it has a session. It watches a same-origin event stream, re-runs active queries after data changes and reloads when a new release goes live. Queries may run multiple times. Time passing alone does not cause a refresh. For responsive writes, `const [visible, run] = useOptimistic(data)` projects a local change with `await run(current => next, () => client.mutate(...))` until the write settles. Keep drafts until a write succeeds.
+The SDK starts after it has a session. It watches a same-origin event stream, re-runs active queries after data changes and [updates open tabs](#watch-changes) when a new release goes live. Queries may run multiple times. Time passing alone does not cause a refresh. For responsive writes, `const [visible, run] = useOptimistic(data)` projects a local change with `await run(current => next, () => client.mutate(...))` until the write settles. Keep drafts until a write succeeds.
 
 Tailwind scans imported client and shared JS and TS files. Use complete class names. To supply your own styles, import CSS files from the client. Set `"tailwind": false` in `pierkit.json` to disable Tailwind. Preact and the SDK come with the CLI. Extra browser-compatible packages can be installed in the app directory with npm. Keep their manifest and lockfile in Git. Server dependencies must bundle for a web runtime.
 
@@ -339,6 +339,20 @@ A normal first deploy creates the subdomain, empty app database and binding in `
 Source saving is opt-in on each CLI deploy. Console starters save their editable files automatically. Review `pierkit source files` before saving. Only supported paths under `client/`, `server/`, `shared/` and `public/` are eligible. Root files, dotfiles, dependency trees, symlinks and ignored files are excluded. Never hard-code a secret or import a secret JSON file. Imported code can appear in compiled artifacts even when excluded from the editable archive.
 
 `pierkit clone NAME [directory]` restores the last saved editable files into a new directory and regenerates project metadata. Add `--allow-stale` to recover a source revision that differs from the current deployment. Keep your own history, extra dependency manifests, custom configuration and environment values separately in Git or a secret manager. `pierkit source delete NAME --yes` removes the live source archive.
+
+## Watch changes
+
+Open the app once. Every successful deploy or rollback updates connected tabs automatically, including releases from an MCP agent. A stylesheet-only update can keep the mounted UI, focus and draft text. Changes to JavaScript, server code or public assets reload the current URL and reset in-memory state. Save important drafts before publishing. A tab that missed a release checks again when it becomes visible or reconnects.
+
+To publish on save, leave one command running in the directory your agent edits.
+
+- `pierkit dev` rebuilds locally with test users and local data.
+- `pierkit preview --watch` creates one isolated preview and updates it on each successful build. Its URL, database and expiry stay the same. The project binding stays untouched.
+- `pierkit deploy --watch` publishes immediately to your app, then publishes subsequent edits to the same app. Use `--expect VERSION` to guard the initial update of an existing app.
+
+Hosted watchers group quick saves to `client/`, `server/`, `shared/`, `public/`, `pierkit.json` and `.gitignore`. They type-check and validate the build, skip identical output and leave the last working release live on a build error. After the first successful publish, fix a build error and save again. A conflicting release stops the next publish. Inspect the live version and reconcile changes before restarting.
+
+Access options, `--env-file`, expiry and table deletion approvals apply only to the first publish. Hosted watchers never follow changes to `.env.server`. With `--save-source`, each publish updates the saved source too. Add `--json` for one result per release on stdout and errors on stderr. Press Ctrl+C to stop watching. The app stays deployed.
 
 ## Tokens for agents and CI
 

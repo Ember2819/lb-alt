@@ -46,6 +46,14 @@ The final command prints the URL. **Include your own address** if you want acces
 
 Run `pierkit dev` for local development without a server account. Try `?as=alice` and `?as=bob` in separate tabs. The [SDK guide](docs/sdk.md) also ships with `pierkit docs`.
 
+### Watch an agent build
+
+Run **`pierkit preview --watch`** in the agent's app directory and open the printed URL. As the agent saves files, Pierkit checks and publishes the changes to the same private preview with its own database. Use **`pierkit deploy --watch`** when you want every successful edit to go live for your team. Press Ctrl+C to stop publishing.
+
+Open tabs update after any successful deployment, including a one-off CLI or MCP deploy. CSS changes can apply in place. Code and asset changes reload the current URL. [How hot reload works](docs/sdk.md#watch-changes).
+
+### Starter apps
+
 | Starter           | What you get                                                       |
 | ----------------- | ------------------------------------------------------------------ |
 | `board` (default) | A shared team inbox with signed-in authors and live status changes |

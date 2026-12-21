@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { Command, CommanderError, Option } from "commander";
+import { digest } from "../runtime/crypto.js";
 import { archive, secretName } from "../runtime/artifact.js";
 import { ensure, parse, Problem } from "../runtime/validation.js";
 import { normalizePolicy, type Policy } from "../host/config.js";
@@ -19,6 +20,7 @@ import {
 } from "./remote.js";
 import { guide } from "./guide.js";
 import { scaffold, templates } from "./scaffold.js";
+import { watchProject } from "./watch.js";
 
 const dir = process.cwd();
 const json = process.argv.slice(2).includes("--json");
@@ -242,10 +244,11 @@ for (const preview of [false, true]) {
         .option("--expect <version>", "fail if a newer release is live")
         .option("--expires-in <hours>", "make a new app temporary for 1–168 hours");
   mode(publish)
+    .option("--watch", "keep publishing checked edits to this same app until stopped")
     .option("--save-source", "save a private archive of editable app sources")
     .option("--env-file <path>", "merge these keys into hosted secrets")
     .action(async (opts) => {
-      const cfg = project(dir);
+      let cfg = project(dir);
       const r = remote();
       ensure(
         !cfg.server || cfg.server === r.url,
@@ -267,37 +270,75 @@ for (const preview of [false, true]) {
         );
         ensure(preview || !cfg.id, "Use pierkit preview to make a temporary copy of an existing app.");
       }
-      const { artifact, manifest } = await build(true);
-      ensure(
-        !(opts.public && manifest.requireSignIn),
-        "The app requires sign-in. Use --signed-in or --allow.",
-      );
-      const env = opts.envFile ? readEnv(resolve(opts.envFile)) : undefined;
-      const source = opts.saveSource ? sources(dir) : undefined;
-      const result = await r.api<HostedApp>("deploy", "POST", {
-        name,
-        id: preview ? undefined : cfg.id,
-        policy,
-        artifact,
-        source,
-        env,
-        drop: opts.dropTable,
-        expected: opts.expect,
-        expiresIn,
-      });
-      if (!preview && (!cfg.id || !cfg.server))
-        atomic(
-          join(dir, "pierkit.json"),
-          JSON.stringify({ ...cfg, id: result.id, server: r.url }, null, 2) + "\n",
-          0o644,
+      let live: HostedApp | undefined;
+      let published: string | undefined;
+      const checkBinding = () => {
+        const current = project(dir);
+        ensure(
+          current.name === cfg.name && current.id === cfg.id && current.server === cfg.server,
+          "Project binding changed. Restart the watcher in the intended project.",
+          409,
         );
-      const expiry = result.expiresAt
-        ? `\nArchives at ${new Date(result.expiresAt).toISOString()}. Keep it with pierkit claim ${result.slug}.`
-        : "";
-      output(
-        result,
-        `✓ ${result.title} · ${result.version} · ${result.policy.mode}\n${result.url}${expiry}`,
-      );
+        return current;
+      };
+      const publishBuild = async (superseded: () => boolean) => {
+        if (opts.watch) checkBinding();
+        const { artifact, manifest } = await build(true);
+        if (superseded()) return;
+        if (opts.watch) checkBinding();
+        if (!live)
+          ensure(
+            !(opts.public && manifest.requireSignIn),
+            "The app requires sign-in. Use --signed-in or --allow.",
+          );
+        const source = opts.saveSource ? sources(dir) : undefined;
+        const fingerprint = opts.watch ? digest(JSON.stringify({ artifact, source })) : undefined;
+        if (live && fingerprint === published) return;
+        // Only the initial publish can change access, write secrets or authorize
+        // a destructive migration. Each following deploy must replace our own release.
+        const result = await r.api<HostedApp>("deploy", "POST", {
+          name,
+          id: live?.id ?? (preview ? undefined : cfg.id),
+          expected: live?.version ?? opts.expect,
+          artifact,
+          source,
+          ...(!live && {
+            policy,
+            env: opts.envFile ? readEnv(resolve(opts.envFile)) : undefined,
+            drop: opts.dropTable,
+            expiresIn,
+          }),
+        });
+        if (!live && !preview && (!cfg.id || !cfg.server)) {
+          cfg = { ...(opts.watch ? checkBinding() : cfg), id: result.id, server: r.url };
+          atomic(join(dir, "pierkit.json"), JSON.stringify(cfg, null, 2) + "\n", 0o644);
+        }
+        const expiry = result.expiresAt
+          ? `\nArchives at ${new Date(result.expiresAt).toISOString()}. Keep it with pierkit claim ${result.slug}.`
+          : "";
+        const watching = opts.watch && !live ? "\nWatching for changes. Press Ctrl+C to stop." : "";
+        output(
+          result,
+          `✓ ${result.title} · ${result.version} · ${result.policy.mode}\n${result.url}${expiry}${watching}`,
+        );
+        live = result;
+        published = fingerprint;
+      };
+      if (!opts.watch) return publishBuild(() => false);
+      await watchProject(dir, false, async (superseded) => {
+        try {
+          await publishBuild(superseded);
+        } catch (error) {
+          if (!live || (error instanceof Problem && [401, 403, 404, 409, 410].includes(error.status)))
+            throw error;
+          const message = (error as Error).message;
+          console.error(
+            json
+              ? JSON.stringify({ error: message, watching: true })
+              : "Update failed. Watching for the next edit.\n" + message,
+          );
+        }
+      });
     });
 }
 cli

@@ -1,7 +1,10 @@
 import { mkdtempSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
 import { tmpdir } from "node:os";
-import { request } from "node:http";
+import { createServer, request } from "node:http";
 import { random } from "../dist/runtime/crypto.js";
 import { settings } from "../dist/host/config.js";
 import { Gateway, listen, prefix } from "../dist/host/gateway.js";
@@ -112,4 +115,51 @@ export async function fixture(t, overrides = {}, providerRequest) {
     return result.cookie;
   };
   return { dir, config, gateway, port, internal, url, call, mail, token, manage, starter, login };
+}
+
+// The CLI requires HTTPS except on loopback. Proxy to the console virtual host.
+export async function consoleProxy(t, h) {
+  const proxy = createServer((req, res) => {
+    const upstream = request(
+      {
+        host: "127.0.0.1",
+        port: h.port,
+        path: req.url,
+        method: req.method,
+        headers: { ...req.headers, host: consoleHost + ":" + h.port },
+      },
+      (r) => {
+        res.writeHead(r.statusCode, r.headers);
+        r.pipe(res);
+      },
+    );
+    upstream.on("error", () => res.destroy());
+    req.pipe(upstream);
+  });
+  const port = await listen(proxy, 0);
+  t.after(() => proxy.close());
+  return "http://127.0.0.1:" + port;
+}
+
+export async function watchCli(t, kit, cwd, ...args) {
+  const cli = spawn(process.execPath, [resolve("dist/cli/main.js"), ...args, "--watch", "--json"], {
+    cwd,
+    env: { ...process.env, PIERKIT_TOKEN: kit.token, PIERKIT_URL: await consoleProxy(t, kit) },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const status = once(cli, "exit").then(([code]) => code);
+  const read = (input) => {
+    const lines = createInterface({ input })[Symbol.asyncIterator]();
+    return async () => {
+      const { value, done } = await lines.next();
+      if (done) throw new Error("Watcher exited unexpectedly with code " + (await status));
+      return JSON.parse(value);
+    };
+  };
+  const stop = () => {
+    if (cli.exitCode === null) cli.kill("SIGTERM");
+    return status;
+  };
+  t.signal.addEventListener("abort", stop, { once: true });
+  return { result: read(cli.stdout), error: read(cli.stderr), stop, status };
 }

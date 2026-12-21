@@ -267,8 +267,11 @@ export class Gateway {
   async deployLocal(name: string, artifact: unknown, env: Record<string, string>) {
     ensure(this.mode.local, "Development only.");
     const existing = this.store.app(name);
-    this.localApp = await this.apps.deploy(localPrincipal, { name, id: existing?.id, artifact }, true);
-    this.store.setEnv(this.localApp.id, env);
+    this.localApp = await this.apps.deploy(
+      localPrincipal,
+      { name, id: existing?.id, artifact, env },
+      true,
+    );
     return this.localApp;
   }
   async close() {

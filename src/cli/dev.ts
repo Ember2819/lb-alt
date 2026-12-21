@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync, watch } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { random } from "../runtime/crypto.js";
@@ -6,6 +6,7 @@ import { ensure } from "../runtime/validation.js";
 import { settings } from "../host/config.js";
 import { Gateway, listen } from "../host/gateway.js";
 import { atomic, compile, config, project, readEnv } from "./compiler.js";
+import { watchProject } from "./watch.js";
 
 export async function dev(dir: string, port: number, as: string) {
   ensure(
@@ -46,65 +47,33 @@ async function run(dir: string, name: string, port: number, as: string) {
   );
   host.serve.localUser = as;
   const envFile = join(dir, ".env.server");
-  const load = async () =>
-    host.deployLocal(name, await compile(dir, true), existsSync(envFile) ? readEnv(envFile) : {});
+  let started = false;
   try {
-    await load();
-    await listen(host.server, port);
-  } catch (error) {
-    await host.close();
-    throw error;
-  }
-  const url = "http://127.0.0.1:" + port;
-  host.store.db.exec("DELETE FROM tokens");
-  const token = host.store.token("dev@example.test", "admin", "Developer", null, 1);
-  atomic(file, JSON.stringify({ url, token: token.token, pid: process.pid }));
-  console.log(
-    `Pierkit · ${name}\n  ${url}\n  Test users: ${url}/?as=alice and ${url}/?as=bob\n  Watching for changes. Press Ctrl+C to stop.`,
-  );
-  let timer: NodeJS.Timeout | undefined;
-  let pending = Promise.resolve();
-  const refresh = () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      pending = pending.then(async () => {
-        try {
-          await load();
-          console.log("Rebuilt", new Date().toLocaleTimeString());
-        } catch (error) {
-          console.error("Build failed. Previous version still running.\n" + (error as Error).message);
-        }
-      });
-    }, 120);
-  };
-  const watchers: ReturnType<typeof watch>[] = [];
-  try {
-    const folders = ["server", "client", "shared", "public"];
-    const syncWatchers = () => {
-      while (watchers.length > 1) watchers.pop()!.close();
-      for (const path of folders.map((f) => join(dir, f)).filter(existsSync)) {
-        watchers.push(watch(path, { recursive: true }, refresh));
+    await watchProject(dir, true, async (superseded) => {
+      try {
+        const artifact = await compile(dir, true);
+        if (superseded()) return;
+        await host.deployLocal(name, artifact, existsSync(envFile) ? readEnv(envFile) : {});
+      } catch (error) {
+        if (!started) throw error;
+        console.error("Build failed. Previous version still running.\n" + (error as Error).message);
+        return;
       }
-    };
-    watchers.push(
-      watch(dir, (_, file) => {
-        if (file && folders.includes(file)) {
-          syncWatchers();
-          refresh();
-        }
-        if (file === ".env.server" || file === "pierkit.json") refresh();
-      }),
-    );
-    syncWatchers();
-    await new Promise<void>((resolve, reject) => {
-      for (const watcher of watchers) watcher.on("error", reject);
-      process.once("SIGINT", resolve);
-      process.once("SIGTERM", resolve);
+      if (started) {
+        console.log("Rebuilt", new Date().toLocaleTimeString());
+        return;
+      }
+      await listen(host.server, port);
+      const url = "http://127.0.0.1:" + port;
+      host.store.db.exec("DELETE FROM tokens");
+      const token = host.store.token("dev@example.test", "admin", "Developer", null, 1);
+      atomic(file, JSON.stringify({ url, token: token.token, pid: process.pid }));
+      started = true;
+      console.log(
+        `Pierkit · ${name}\n  ${url}\n  Test users: ${url}/?as=alice and ${url}/?as=bob\n  Watching for changes. Press Ctrl+C to stop.`,
+      );
     });
   } finally {
-    for (const watcher of watchers) watcher.close();
-    clearTimeout(timer);
-    await pending;
     rmSync(file, { force: true });
     host.store.db.exec("DELETE FROM tokens");
     await host.close();

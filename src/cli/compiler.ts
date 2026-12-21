@@ -186,7 +186,7 @@ export async function compile(dir: string, dev = false) {
       ...(client
         ? {
             stdin: {
-              contents: `import {start} from "pierkit/client";import {App} from "./client/index.tsx";start(App,${dev});`,
+              contents: `import {start} from "pierkit/client";start(() => import("pierkit:app"),${dev});`,
               resolveDir: dir,
               sourcefile: "entry.tsx",
               loader: "tsx" as const,
@@ -198,6 +198,15 @@ export async function compile(dir: string, dev = false) {
         {
           name: "pierkit",
           setup(api) {
+            if (client) {
+              // Delay application initialization until the release listener is
+              // ready. A static re-export still catches missing App exports at build time.
+              api.onResolve({ filter: /^pierkit:app$/ }, () => ({ path: "entry", namespace: "app" }));
+              api.onLoad({ filter: /.*/, namespace: "app" }, () => ({
+                contents: 'export { App } from "./client/index.tsx";',
+                resolveDir: dir,
+              }));
+            }
             api.onResolve({ filter: /^pierkit\// }, ({ path }) => {
               if (client && path === "pierkit/ui") {
                 usesUi = true;

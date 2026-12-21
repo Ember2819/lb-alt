@@ -1,48 +1,24 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createServer, request } from "node:http";
 import { join, resolve } from "node:path";
 import { readFileSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { fixture, owner, consoleHost } from "./fixture.mjs";
-import { listen } from "../dist/host/gateway.js";
+import { fixture, owner, consoleProxy } from "./fixture.mjs";
 import { scaffold } from "../dist/cli/scaffold.js";
 
-// Pass the console's virtual host through a private loopback origin.
 async function connect(t, h, token, ...args) {
-  const proxy = createServer((req, res) => {
-    const upstream = request(
-      {
-        host: "127.0.0.1",
-        port: h.port,
-        path: req.url,
-        method: req.method,
-        headers: { ...req.headers, host: consoleHost + ":" + h.port },
-      },
-      (r) => {
-        res.writeHead(r.statusCode, r.headers);
-        r.pipe(res);
-      },
-    );
-    upstream.on("error", () => res.destroy());
-    req.pipe(upstream);
-  });
-  const port = await listen(proxy, 0);
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [resolve("dist/cli/main.js"), "mcp", ...args],
     env: {
       PIERKIT_TOKEN: token,
-      PIERKIT_URL: "http://127.0.0.1:" + port,
+      PIERKIT_URL: await consoleProxy(t, h),
       TMPDIR: h.dir,
     },
   });
   const client = new Client({ name: "pierkit-tests", version: "1.0.0" });
-  t.after(async () => {
-    await client.close();
-    proxy.close();
-  });
+  t.after(() => client.close());
   await client.connect(transport);
   const names = (await client.listTools()).tools.map((t) => t.name);
   const call = async (name, args = {}, error = false) => {

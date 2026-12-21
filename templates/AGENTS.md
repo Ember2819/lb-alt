@@ -10,6 +10,10 @@ Keep everything in this app directory. No separate frontend, database, build con
 6. Check `pierkit inspect`, `pierkit logs`, and the returned URL. A private app should show an email login when signed out. Report the URL and checks performed. Commit `pierkit.json` to keep the binding for future updates. Never commit credentials, exports, `.env*` or `.pierkit/`.
 7. Use the supplied token via `PIERKIT_URL` and `PIERKIT_TOKEN` or an existing login. Do not print it. Keep application secrets in `.env.server` locally. Sync explicitly with `pierkit env push` or `pierkit deploy --env-file .env.server`. Never put secrets in the client. Do not drop tables, reset data, or widen access while diagnosing errors.
 
+## Live updates
+
+Open tabs follow successful deploys automatically. For continuous publishing on save, use `pierkit preview --watch` for an isolated preview or `pierkit deploy --watch` only when asked to publish each edit to the live app. Run one watcher in this directory. While it runs, save your changes and check its output instead of also deploying through MCP or another terminal. Stop with Ctrl+C. See `pierkit docs watch`.
+
 ## UI and MCP
 
 For Material 3 Expressive components, use `pierkit/ui` in client code. Run `pierkit docs ui` for the component list or scaffold the `dashboard` template for a complete example. Styles are bundled automatically.

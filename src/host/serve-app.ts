@@ -211,6 +211,7 @@ export class Serving {
         dev: h.mode.local,
         tools: agentTools(manifest),
         version: fresh.version,
+        styleBase: this.apps.styleBase(fresh),
       });
     }
     if (path === "/_pk/events" && method === "GET") {
@@ -272,7 +273,13 @@ export class Serving {
     }
     ensure(h.read, "Route not found.", 404);
     if (path === "/_pk/client.js" || path === "/_pk/style.css") {
-      if (h.search.get("v") !== fresh.version) return h.text("Version changed. Refresh this page.", 409);
+      if (h.search.get("v") !== fresh.version) {
+        // A deploy between the HTML and the deferred script would leave a
+        // blank tab without the SDK to listen for further releases.
+        if (path.endsWith(".js") && h.search.get("boot") === "1")
+          return h.send(200, "text/javascript; charset=utf-8", "location.reload();");
+        return h.text("Version changed. Refresh this page.", 409);
+      }
       return path.endsWith(".js")
         ? h.send(200, "text/javascript; charset=utf-8", store.bundle(fresh, "client"))
         : h.send(200, "text/css; charset=utf-8", store.bundle(fresh, "css"));
@@ -284,7 +291,7 @@ export class Serving {
     if (path === "/favicon.ico") return h.send(204, "image/x-icon", "");
     const icon = store.asset(fresh, "favicon.svg") ? '<link rel="icon" href="/favicon.svg">' : "";
     h.html(
-      `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(manifest.name)}</title>${icon}<link rel="stylesheet" href="/_pk/style.css?v=${fresh.version}"><script defer src="/_pk/client.js?v=${fresh.version}"></script></head><body style="margin:0"><div id="app"></div></body></html>`,
+      `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(manifest.name)}</title>${icon}<link rel="stylesheet" href="/_pk/style.css?v=${fresh.version}"><script defer src="/_pk/client.js?v=${fresh.version}&amp;boot=1"></script></head><body style="margin:0"><div id="app"></div></body></html>`,
     );
   }
 }

@@ -17,6 +17,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
+import { fixture as hostFixture, watchCli } from "./fixture.mjs";
 
 const cli = resolve("dist/cli/main.js");
 const run = promisify(execFile);
@@ -190,3 +191,50 @@ test("the offline SDK tutorial is a working full-stack app", async (t) => {
   assert.equal(manifest.requireSignIn, true);
   assert.deepEqual(manifest.schema.notes.indexes.by_author, ["author", "createdAt"]);
 });
+
+test(
+  "preview --watch reuses one isolated preview without replaying settings",
+  { timeout: 40000 },
+  async (t) => {
+    const kit = await hostFixture(t);
+    const { cwd, call, file } = fixture(t);
+    await call("init", "--name", "demo", "--template", "blank", "--no-git");
+    const binding = readFileSync(file("pierkit.json"), "utf8");
+    writeFileSync(file(".env.server"), "COLOR=red\n");
+    const watcher = await watchCli(
+      t,
+      kit,
+      cwd,
+      "preview",
+      "--public",
+      "--env-file",
+      ".env.server",
+      "--save-source",
+    );
+    try {
+      const initial = await watcher.result();
+      assert.equal(kit.gateway.store.env(initial.id).COLOR, "red");
+      assert.equal(initial.policy.mode, "public");
+      const path = "apps/" + initial.id;
+      assert.equal(
+        (await kit.manage(path + "/access", { data: { policy: { mode: "signed", allow: [] } } })).status,
+        200,
+      );
+      assert.equal((await kit.manage(path + "/env", { data: { set: { COLOR: "blue" } } })).status, 200);
+      writeFileSync(file(".env.server"), "COLOR=green\n");
+      writeFileSync(file("public/note.txt"), "Updated");
+      const next = await watcher.result();
+      assert.equal(next.id, initial.id);
+      assert.equal(next.url, initial.url);
+      assert.equal(next.expiresAt, initial.expiresAt);
+      assert.equal(next.policy.mode, "signed");
+      assert.equal(kit.gateway.store.env(initial.id).COLOR, "blue");
+      assert.equal((await kit.manage(path + "/source")).body.version, next.version);
+      assert.equal(readFileSync(file("pierkit.json"), "utf8"), binding);
+      assert.equal(kit.gateway.store.apps().length, 1);
+      assert.equal(kit.gateway.store.history(initial.id).length, 2);
+    } finally {
+      assert.equal(await watcher.stop(), 0);
+    }
+  },
+);

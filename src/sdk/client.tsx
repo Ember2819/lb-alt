@@ -1,5 +1,6 @@
 import { Component, render, type ComponentChildren, type ComponentType } from "preact";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { watchRelease } from "./live.js";
 import type { AppType } from "./server.js";
 import type { Group, Identity, Page, StoredFile } from "./protocol.js";
 export * from "./router.js";
@@ -15,7 +16,7 @@ export class ApiError extends Error {
   }
 }
 type Tool = { name: string; group: Group; description: string; inputSchema: Record<string, unknown> };
-type Session = { identity: Identity; tools: Tool[]; dev: boolean };
+type Session = { identity: Identity; tools: Tool[]; dev: boolean; version: string; styleBase?: string };
 type AuthState = {
   userId: string | null;
   email: string | null;
@@ -28,7 +29,6 @@ let auth: AuthState = { userId: null, email: null, isSignedIn: false, isGuest: f
 const listeners = new Set<() => void>();
 const subscriptions = new Set<() => void>();
 let devIdentity = "";
-let appVersion = "";
 
 function broadcast() {
   for (const refresh of subscriptions) refresh();
@@ -315,7 +315,7 @@ export class ErrorBoundary extends Component<
 }
 
 /** Internal bootstrap used by the compiler. */
-export async function start(App: ComponentType, dev = false) {
+export async function start(load: () => Promise<{ App: ComponentType }>, dev = false) {
   const root = document.getElementById("app")!;
   try {
     if (dev) {
@@ -323,22 +323,15 @@ export async function start(App: ComponentType, dev = false) {
       if (as !== null) sessionStorage.setItem("pierkit:as", as);
       devIdentity = sessionStorage.getItem("pierkit:as") || "";
     }
-    const session = await send<Session & { version: string }>("/_pk/session");
-    appVersion = session.version;
+    const script = document.currentScript as HTMLScriptElement | null;
+    const loaded = script?.src && new URL(script.src).searchParams.get("v");
+    const readSession = () => send<Session>("/_pk/session", { signal: AbortSignal.timeout(15000) });
+    const session = await readSession();
+    if (loaded && loaded !== session.version) return location.reload();
     updateAuth({ ...session.identity, isLoading: false });
     tools(session.tools);
-    const events = new EventSource(
-      "/_pk/events" + (devIdentity ? "?as=" + encodeURIComponent(devIdentity) : ""),
-    );
-    events.addEventListener("version", (e) => {
-      if (e.data !== appVersion) location.reload();
-      else broadcast();
-    });
-    events.addEventListener("change", broadcast);
-    events.addEventListener("logout", retryAuth);
-    window.addEventListener("pageshow", (e) => {
-      if (e.persisted) location.reload();
-    });
+    watchRelease(session, devIdentity, readSession, broadcast);
+    const { App } = await load();
     render(
       <ErrorBoundary>
         <App />

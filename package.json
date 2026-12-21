@@ -1,6 +1,6 @@
 {
   "name": "pierkit",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Self-hosted full-stack TypeScript apps for teams and their agents.",
   "repository": {
     "type": "git",

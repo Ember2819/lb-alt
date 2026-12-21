@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { EventEmitter } from "node:events";
 import { z } from "zod";
 import { archive, checkArtifact, secrets, type Archive } from "../runtime/artifact.js";
-import { random, seal, unseal } from "../runtime/crypto.js";
+import { digest, random, seal, unseal } from "../runtime/crypto.js";
 import { AppDatabase } from "../runtime/database.js";
 import { Engine, prepare, Queue } from "../runtime/engine.js";
 import { ensure, parse, Problem } from "../runtime/validation.js";
@@ -43,6 +43,7 @@ export function owner(actor: Principal) {
 
 export class Apps {
   readonly events = new EventEmitter();
+  private styles = new Map<string, { code: string; css: string; base: string }>();
   private queues = new Map<string, Queue>();
   private pool: RuntimePool<Engine>;
   private reserved = 0;
@@ -129,6 +130,11 @@ export class Apps {
   list(actor: Principal) {
     return this.store.apps().filter((a) => manages(actor, a));
   }
+  // A run of stylesheet-only releases can share a mounted client. Keep just
+  // fingerprints in memory. An unknown release always falls back to a reload.
+  styleBase(app: App) {
+    return this.styles.get(app.id)?.base ?? app.version;
+  }
   async deploy(actor: Principal, raw: unknown, local = false, reauthorize?: () => void) {
     ensure(actor.role !== "viewer" && actor.role !== "tools", "Token cannot deploy.", 403);
     const input = parse(deployment, raw);
@@ -166,7 +172,7 @@ export class Apps {
           ? normalizePolicy(input.policy)
           : (existing?.policy ?? { mode: "private", allow: [actor.owner] });
         const previous = this.store.env(id);
-        const env = parse(secrets, { ...previous, ...input.env });
+        const env = parse(secrets, local ? (input.env ?? {}) : { ...previous, ...input.env });
         ensure(this.reserved < 3, "Too many concurrent deploys.", 503);
         this.reserved++;
         let candidate: AppDatabase | undefined;
@@ -203,6 +209,19 @@ export class Apps {
             author: actor.owner + " via " + actor.name,
             bytes: Buffer.byteLength(JSON.stringify(artifact)),
           };
+          const last = this.styles.get(id);
+          const code = [
+            digest(artifact.client),
+            digest(artifact.server),
+            digest(JSON.stringify(artifact.assets)),
+            digest(JSON.stringify(manifest)),
+          ].join(".");
+          const css = digest(artifact.css);
+          const stylesOnly =
+            last?.code === code &&
+            last.css !== css &&
+            JSON.stringify(previous) === JSON.stringify(env) &&
+            JSON.stringify(existing?.policy) === JSON.stringify(policy);
           candidate = this.database(app);
           const pending: Pending = {
             app,
@@ -220,6 +239,7 @@ export class Apps {
             throw error;
           }
           this.activate(pending);
+          this.styles.set(id, { code, css, base: stylesOnly ? last.base : app.version });
           this.signal(app, "version");
           return app;
         } finally {
