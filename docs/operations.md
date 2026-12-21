@@ -93,7 +93,13 @@ sudo ./pierkit upgrade
 sudo ./pierkit doctor
 ```
 
-Upgrade takes an offline backup, builds the new image and recreates the services. During the build, the original containers resume service on hosts with at least 768 MiB of detected RAM. For major changes, test with a restored backup before upgrading your primary VM. Reinstall the developer CLI from the updated server and run `pierkit check` in each app. Use `npm install --global --ignore-scripts https://console.apps.example.com/pierkit.tgz`.
+**No app redeploys are required.** Run these commands once on the VM. The upgrade takes an offline backup, builds the new image and recreates the services. On hosts with at least 768 MiB of detected RAM, the original containers resume service during the build. For major changes, test with a restored backup before upgrading your primary VM.
+
+Pierkit reopens the existing releases and databases. It needs no saved source, app checkout, agent token or per-app build. The host supplies the gateway, access checks, backend workers and live updates. Older apps get the current reload behavior on the next page load. Refresh a tab left open during the first upgrade to 0.4 to pick it up. After that, connected tabs detect a changed browser runtime on reconnect and reload the current URL. Save unsent drafts before upgrading.
+
+Apps built with CLI 0.4 or newer also use the host's compatible client SDK, Preact, UI library and server helpers. Earlier releases keep the libraries already compiled into their code. They move to the shared SDK the next time you publish an app change with the updated CLI. Application code, generated Tailwind styles and third-party packages stay pinned to each release.
+
+Upgrade the host before using a newer CLI. On development machines, install the CLI when you want its new commands or SDK types with `npm install --global --ignore-scripts https://console.apps.example.com/pierkit.tgz`. This is optional for running apps.
 
 An **app** rollback is different. Use `pierkit history requests`, then `pierkit rollback VERSION requests`. This publishes the earlier code as a new release against current data. Incompatible schemas are rejected. Code rollback cannot reverse database writes, external effects, or secret changes.
 

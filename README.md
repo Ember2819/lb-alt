@@ -98,6 +98,8 @@ Pierkit is an independent implementation inspired by [Lakebed](https://lakebed.d
 
 ## Operate and contribute
 
+**Upgrade Pierkit once on the VM.** Existing apps keep their releases, data and URLs. They pick up host updates even if you never saved their source. No per-app deploy or agent credentials are needed. See [how upgrades work](docs/operations.md#upgrade).
+
 ```sh
 sudo ./pierkit doctor
 sudo ./pierkit backup

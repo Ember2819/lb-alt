@@ -350,3 +350,43 @@ test("authenticated previews expire immediately at their deadline and can be ret
   assert.equal((await h.call(todo, "/", { cookie })).status, 303);
   assert.equal((await claim()).status, 409);
 });
+
+test("shared runtime bytes are served only to authorized tabs and stay out of saved releases", async (t) => {
+  const h = await fixture(t);
+  const { id, version } = await h.starter("studio", "dashboard");
+  const host = "studio.apps.test";
+  const original = h.gateway.store.release(h.gateway.store.app(id));
+  const { artifact } = original;
+  assert.equal(artifact.format, 2);
+  assert.match(artifact.client, /__pierkitV1\.client/);
+  assert.match(artifact.server, /__pierkitV1\.server/);
+  assert.doesNotMatch(artifact.client, /\/_pk\/session/);
+  assert.doesNotMatch(artifact.css, /--pk-bg:/);
+
+  const cookie = await h.login(host);
+  const get = (path) => h.call(host, path, { cookie });
+  const { runtime } = (await get("/_pk/session")).body;
+  assert.match(runtime, /^[0-9a-f]{20}$/);
+  const script = "/_pk/client.js?v=" + version + "&boot=1&r=";
+  const style = "/_pk/style.css?v=" + version + "&r=";
+  for (const path of [script, style]) {
+    assert.equal((await h.call(host, path + runtime)).status, 401);
+    assert.equal((await h.call(host, path + "previous")).status, 401);
+    const res = await get(path + runtime);
+    assert.equal(res.status, 200);
+    assert.match(res.headers["cache-control"], /no-store/);
+  }
+  assert.match((await get(script + runtime)).text, /\/_pk\/session/);
+  assert.match((await get(style + runtime)).text, /--pk-bg:/);
+  assert.equal((await get(script + "previous")).text, "location.reload();");
+  assert.equal((await get(style + "previous")).status, 409);
+  assert.equal((await get("/_pk/session")).body.version, version);
+  assert.deepEqual(h.gateway.store.release(h.gateway.store.app(id)), original);
+  assert.equal(h.gateway.store.history(id).length, 1);
+  assert.equal((await h.manage("apps/studio/source")).body.version, version);
+  assert.equal(
+    (await h.manage("deploy", { data: { name: "studio", id, artifact: { ...artifact, format: 99 } } }))
+      .status,
+    400,
+  );
+});

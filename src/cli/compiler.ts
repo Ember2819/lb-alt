@@ -22,6 +22,7 @@ import {
   checkArtifact,
   secrets,
   sourceName,
+  uiStyles,
   type Archive,
 } from "../runtime/artifact.js";
 import { random } from "../runtime/crypto.js";
@@ -39,6 +40,16 @@ export const projectSchema = z.strictObject({
   server: z.string().optional(),
 });
 export type Project = z.infer<typeof projectSchema>;
+// Keep the Preact renderer, JSX factory, hooks and client on the same instance.
+// These names are part of the format 2 ABI, including for archived releases.
+const browserModules = new Map([
+  ["pierkit/client", "client"],
+  ["pierkit/ui", "ui"],
+  ["preact", "preact"],
+  ["preact/hooks", "hooks"],
+  ["preact/jsx-runtime", "jsx"],
+  ["preact/jsx-dev-runtime", "jsx"],
+]);
 export function project(dir: string): Project {
   const file = join(dir, "pierkit.json");
   ensure(existsSync(file), "No pierkit.json here. Enter an app directory or run pierkit init.");
@@ -166,7 +177,7 @@ export function sources(dir: string): Archive {
 export async function compile(dir: string, dev = false) {
   dir = realpathSync(dir);
   const cfg = project(dir);
-  const { build } = await import("esbuild");
+  const { build, transform } = await import("esbuild");
   const candidates = new Set<string>();
   let usesUi = false;
   async function bundle(side: "server" | "client") {
@@ -180,7 +191,8 @@ export async function compile(dir: string, dev = false) {
       platform: "browser",
       jsx: "automatic",
       jsxImportSource: "preact",
-      minify: client && !dev,
+      minifySyntax: client && !dev,
+      minifyWhitespace: client && !dev,
       logLevel: "silent",
       tsconfigRaw: { compilerOptions: { useDefineForClassFields: true } },
       ...(client
@@ -207,18 +219,23 @@ export async function compile(dir: string, dev = false) {
                 resolveDir: dir,
               }));
             }
-            api.onResolve({ filter: /^pierkit\// }, ({ path }) => {
-              if (client && path === "pierkit/ui") {
-                usesUi = true;
-                return { path: join(sdk, "ui.js") };
+            api.onResolve({ filter: /^(pierkit\/|preact(\/|$))/ }, ({ path }) => {
+              const shared = client
+                ? browserModules.get(path)
+                : path === "pierkit/server"
+                  ? "server"
+                  : undefined;
+              if (shared) {
+                if (shared === "ui") usesUi = true;
+                return { path: shared, namespace: "runtime-v1" };
               }
-              if (path === "pierkit/" + side) return { path: join(sdk, side + ".js") };
+              if (client && path.startsWith("preact/"))
+                return { path: fileURLToPath(import.meta.resolve(path)) };
               throw new Error(`Do not import ${path} into ${side} code. Use import type for types.`);
             });
-            api.onResolve({ filter: /^preact(\/|$)/ }, ({ path }) => {
-              if (!client) throw new Error("Preact is client-only.");
-              return { path: fileURLToPath(import.meta.resolve(path)) };
-            });
+            api.onLoad({ filter: /.*/, namespace: "runtime-v1" }, ({ path }) => ({
+              contents: `module.exports = __pierkitV1.${path};`,
+            }));
             api.onLoad({ filter: /.*/ }, ({ path }) => {
               const real = realpathSync(path);
               if (real.startsWith(sdk + sep) || real.startsWith(preact + sep)) return;
@@ -239,13 +256,17 @@ export async function compile(dir: string, dev = false) {
         },
       ],
     });
+    // esbuild's identifier choices depend on every input, including CSS.
+    // Minify names in the JS alone so a style edit cannot remount the app.
+    let code = result.outputFiles.find((f) => f.path.endsWith(".js"))!.text;
+    if (client && !dev) code = (await transform(code, { minify: true, target: "es2022" })).code;
     return {
-      code: result.outputFiles.find((f) => f.path.endsWith(".js"))!.text,
+      code,
       css: result.outputFiles.find((f) => f.path.endsWith(".css"))?.text ?? "",
     };
   }
   const [server, client] = await Promise.all([bundle("server"), bundle("client")]);
-  let css = (usesUi ? readFileSync(join(sdk, "ui.css"), "utf8") + "\n" : "") + client.css;
+  let css = (usesUi ? uiStyles + "\n" : "") + client.css;
   if (cfg.tailwind !== false) {
     const [{ compile }, { Scanner }] = await Promise.all([
       import("tailwindcss"),
@@ -261,7 +282,7 @@ export async function compile(dir: string, dev = false) {
     css = engine.build(tokens) + "\n" + css;
   }
   return checkArtifact({
-    format: 1,
+    format: 2,
     server: server.code,
     client: client.code,
     css,

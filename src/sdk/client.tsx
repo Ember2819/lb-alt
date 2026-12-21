@@ -1,6 +1,6 @@
 import { Component, render, type ComponentChildren, type ComponentType } from "preact";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { watchRelease } from "./live.js";
+import { loadedRelease, watchRelease, type Release } from "./live.js";
 import type { AppType } from "./server.js";
 import type { Group, Identity, Page, StoredFile } from "./protocol.js";
 export * from "./router.js";
@@ -16,7 +16,7 @@ export class ApiError extends Error {
   }
 }
 type Tool = { name: string; group: Group; description: string; inputSchema: Record<string, unknown> };
-type Session = { identity: Identity; tools: Tool[]; dev: boolean; version: string; styleBase?: string };
+type Session = Release & { tools: Tool[]; dev: boolean };
 type AuthState = {
   userId: string | null;
   email: string | null;
@@ -323,11 +323,10 @@ export async function start(load: () => Promise<{ App: ComponentType }>, dev = f
       if (as !== null) sessionStorage.setItem("pierkit:as", as);
       devIdentity = sessionStorage.getItem("pierkit:as") || "";
     }
-    const script = document.currentScript as HTMLScriptElement | null;
-    const loaded = script?.src && new URL(script.src).searchParams.get("v");
+    const current = loadedRelease();
     const readSession = () => send<Session>("/_pk/session", { signal: AbortSignal.timeout(15000) });
     const session = await readSession();
-    if (loaded && loaded !== session.version) return location.reload();
+    if (!current(session)) return location.reload();
     updateAuth({ ...session.identity, isLoading: false });
     tools(session.tools);
     watchRelease(session, devIdentity, readSession, broadcast);

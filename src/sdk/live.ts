@@ -1,13 +1,24 @@
 import type { Identity } from "./protocol.js";
 
-type Release = { version: string; styleBase?: string; identity: Identity };
+export type Release = { version: string; styleBase?: string; runtime: string; identity: Identity };
+
+export function loadedRelease() {
+  const script = document.currentScript as HTMLScriptElement | null;
+  const query = script?.src ? new URL(script.src).searchParams : undefined;
+  const version = query?.get("v");
+  const runtime = query?.get("r");
+  return (session: Release) =>
+    (!version || version === session.version) && (!runtime || runtime === session.runtime);
+}
 
 function swapStyles(version: string) {
   const old = document.querySelector<HTMLLinkElement>('link[rel="stylesheet"][href^="/_pk/style.css?"]');
   if (!old) return Promise.resolve(false);
   return new Promise<boolean>((resolve) => {
     const next = old.cloneNode() as HTMLLinkElement;
-    next.href = "/_pk/style.css?v=" + encodeURIComponent(version);
+    const url = new URL(old.href);
+    url.searchParams.set("v", version);
+    next.href = url.pathname + url.search;
     const finish = (ok: boolean) => {
       clearTimeout(timeout);
       next.onload = next.onerror = null;
@@ -28,6 +39,7 @@ export function watchRelease(
   devIdentity: string,
   session: () => Promise<Release>,
   broadcast: () => void,
+  heartbeat?: () => void,
 ) {
   const url = "/_pk/events" + (devIdentity ? "?as=" + encodeURIComponent(devIdentity) : "");
   let version = initial.version;
@@ -37,9 +49,11 @@ export function watchRelease(
   let checking = false;
   let queued = false;
   let stopped = false;
+  const lifecycle = new AbortController();
 
   function stop() {
     stopped = true;
+    lifecycle.abort();
     events?.close();
     clearTimeout(watchdog);
     clearTimeout(retry);
@@ -60,6 +74,7 @@ export function watchRelease(
     try {
       const current = await session();
       if (stopped) return;
+      if (current.runtime !== initial.runtime) return reload();
       if (current.identity.userId !== initial.identity.userId) return reload();
       if (current.version === version) return;
       if (!initial.styleBase || initial.styleBase !== current.styleBase) return reload();
@@ -93,7 +108,13 @@ export function watchRelease(
     const stream = new EventSource(url);
     events = stream;
     // The gateway sends a heartbeat every 20s. Allow one to go missing.
-    const alive = () => arm(45000);
+    const alive = () => {
+      arm(45000);
+      heartbeat?.();
+    };
+    stream.addEventListener("runtime", (e) => {
+      if (e.data !== initial.runtime) reload();
+    });
     stream.addEventListener("ping", alive);
     stream.addEventListener("version", (e) => {
       alive();
@@ -108,12 +129,28 @@ export function watchRelease(
     };
   }
   connect();
-  window.addEventListener("online", reconnect);
-  document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) void check();
-  });
-  window.addEventListener("pagehide", stop);
-  window.addEventListener("pageshow", (e) => {
-    if (e.persisted) location.reload();
-  });
+  const options = { signal: lifecycle.signal };
+  window.addEventListener("online", reconnect, options);
+  document.addEventListener(
+    "visibilitychange",
+    () => {
+      if (!document.hidden) void check();
+    },
+    options,
+  );
+  window.addEventListener(
+    "pagehide",
+    () => {
+      stop();
+      window.addEventListener(
+        "pageshow",
+        (e) => {
+          if (e.persisted) location.reload();
+        },
+        { once: true },
+      );
+    },
+    options,
+  );
+  return stop;
 }

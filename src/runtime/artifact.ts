@@ -45,8 +45,10 @@ export const archive = z.record(sourceName, binary).refine((o) => {
   );
 }, "Invalid source archive");
 export type Archive = z.infer<typeof archive>;
+// Format 1 contains its SDK. Format 2 links against the host's v1 runtime.
+export const uiStyles = "/* pierkit:ui-v1 */";
 const artifact = z.strictObject({
-  format: z.literal(1),
+  format: z.union([z.literal(1), z.literal(2)]),
   client: z.string().min(1).max(5_000_000),
   css: z.string().max(2_000_000),
   server: z.string().min(1).max(3_000_000),

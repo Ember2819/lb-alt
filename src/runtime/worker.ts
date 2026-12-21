@@ -9,6 +9,7 @@ import type {
   WorkerMessage,
 } from "../sdk/protocol.js";
 import type { AppType, Auth, EndpointRequest } from "../sdk/server.js";
+import * as server from "../sdk/server.js";
 
 declare const Deno: {
   stdin: { readable: ReadableStream<BufferSource> };
@@ -189,7 +190,10 @@ async function perform(message: Exclude<Message, { type: "reply" }>) {
     let value: unknown;
     if (message.type === "load") {
       // Never make user code part of Deno's statically resolved module graph.
-      app = Function('"use strict";\n' + message.code + "\nreturn __pierkit.default;")();
+      app = Function(
+        "__pierkitV1",
+        '"use strict";\n' + message.code + "\nreturn __pierkit.default;",
+      )({ server });
       if (!app || !app.schema)
         throw new Error("Export the default result of api.app() in server/index.ts.");
       const { name, requireSignIn, guestUploads, schema, queries, mutations, actions, endpoints } = app;

@@ -263,9 +263,16 @@ export class Store {
     return row.part as string | null;
   }
   bundle(app: App, name: "client" | "css" | "server") {
-    const code = this.part(app, "$." + name);
-    ensure(code !== null, "Missing app bundle.", 500);
-    return code;
+    const row = this.db
+      .prepare(
+        `SELECT json_extract(CAST(artifact AS TEXT), '$.format') AS format,
+              json_extract(CAST(artifact AS TEXT), ?) AS code
+       FROM releases WHERE app=? AND id=?`,
+      )
+      .get("$." + name, app.id, app.version);
+    ensure(row && typeof row.code === "string", "Missing app bundle.", 500);
+    ensure(row.format === 1 || row.format === 2, "Unsupported app format. Upgrade Pierkit.", 503);
+    return { code: row.code, format: row.format };
   }
   asset(app: App, path: string) {
     if (!assetName.safeParse(path).success) return null;

@@ -25,6 +25,17 @@ const deployment = z.strictObject({
 type Pending = { app: App; release: Release; env: string; source?: Archive };
 type Active = { engine: Engine };
 
+function fingerprints({ artifact, manifest }: Release) {
+  const code = [
+    artifact.format,
+    digest(artifact.client),
+    digest(artifact.server),
+    digest(JSON.stringify(artifact.assets)),
+    digest(JSON.stringify(manifest)),
+  ].join(".");
+  return { code, css: digest(artifact.css) };
+}
+
 export function manages(actor: Principal, app: App) {
   return (
     actor.role === "admin" || (actor.role === "builder" ? app.maker === actor.id : actor.app === app.id)
@@ -209,19 +220,19 @@ export class Apps {
             author: actor.owner + " via " + actor.name,
             bytes: Buffer.byteLength(JSON.stringify(artifact)),
           };
-          const last = this.styles.get(id);
-          const code = [
-            digest(artifact.client),
-            digest(artifact.server),
-            digest(JSON.stringify(artifact.assets)),
-            digest(JSON.stringify(manifest)),
-          ].join(".");
-          const css = digest(artifact.css);
-          const stylesOnly =
+          // After a host restart, compare the prior bundle only on the first
+          // edit of an open app. Never scan or rebuild the fleet at startup.
+          let last = this.styles.get(id);
+          if (!last && existing && this.events.listenerCount(id))
+            last = { ...fingerprints(this.store.release(existing)), base: existing.version };
+          const { code, css } = fingerprints(release);
+          const base =
             last?.code === code &&
             last.css !== css &&
             JSON.stringify(previous) === JSON.stringify(env) &&
-            JSON.stringify(existing?.policy) === JSON.stringify(policy);
+            JSON.stringify(existing?.policy) === JSON.stringify(policy)
+              ? last.base
+              : app.version;
           candidate = this.database(app);
           const pending: Pending = {
             app,
@@ -239,7 +250,7 @@ export class Apps {
             throw error;
           }
           this.activate(pending);
-          this.styles.set(id, { code, css, base: stylesOnly ? last.base : app.version });
+          this.styles.set(id, { code, css, base });
           this.signal(app, "version");
           return app;
         } finally {
@@ -270,7 +281,7 @@ export class Apps {
       this.pool.run(app.slug, async (slot, heapMiB) => {
         const fresh = this.current(app);
         if (!slot.value) {
-          const code = this.store.bundle(fresh, "server");
+          const { code } = this.store.bundle(fresh, "server");
           const manifest = this.store.manifest(fresh);
           slot.value = new Engine(
             this.liveDatabase(fresh),

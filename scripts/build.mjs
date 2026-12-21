@@ -17,6 +17,24 @@ import { templates } from "../dist/cli/scaffold.js";
 copyFileSync("src/sdk/ui.css", "dist/sdk/ui.css");
 chmodSync("dist/cli/main.js", 0o755);
 mkdirSync("dist/ui", { recursive: true });
+// Serve these from the running host, including the local CLI's dev gateway.
+for (const [entry, globalName] of [
+  ["browser", "__pierkitV1"],
+  ["legacy", "__pierkitLegacy"],
+]) {
+  await build({
+    entryPoints: [`src/sdk/${entry}.ts`],
+    outfile: `dist/runtime/${entry}.js`,
+    bundle: true,
+    jsx: "automatic",
+    jsxImportSource: "preact",
+    target: "es2022",
+    format: "iife",
+    globalName,
+    minify: true,
+    legalComments: "eof",
+  });
+}
 await build({
   entryPoints: ["src/ui/console.tsx", "src/ui/login.tsx"],
   outdir: "dist/ui",

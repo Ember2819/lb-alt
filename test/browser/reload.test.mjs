@@ -5,6 +5,7 @@ import test from "node:test";
 import { chromium } from "playwright-core";
 import { watchCli, fixture } from "../fixture.mjs";
 import { scaffold } from "../../dist/cli/scaffold.js";
+import { Gateway, listen } from "../../dist/host/gateway.js";
 
 const executablePath =
   process.env.CHROME_BIN || ["/usr/bin/chromium", "/usr/bin/google-chrome"].find(existsSync);
@@ -124,6 +125,97 @@ test(
       await page.getByText("Hello, fourth").waitFor();
     } finally {
       await browser.close();
+    }
+  },
+);
+
+// The original browser SDK opens its own event stream and reloads on every
+// version change. Keep this fixture independent of the current compiler.
+const legacy = {
+  format: 1,
+  server: `var __pierkit = { default: {
+    name: "Old client", requireSignIn: false, schema: {},
+    queries: {}, actions: {}, mutations: {}, endpoints: {}
+  } };`,
+  client: `(async () => {
+    const session = await fetch("/_pk/session", { headers: { "X-Pierkit": "1" } }).then(r => r.json());
+    const events = new EventSource("/_pk/events");
+    events.addEventListener("version", e => {
+      if (e.data !== session.version) location.reload();
+    });
+    events.addEventListener("change", () => {
+      document.getElementById("app").dataset.connected = "yes";
+    });
+    document.getElementById("app").innerHTML = '<input aria-label="Legacy draft">';
+  })();`,
+  css: "input { color: red }",
+  assets: {},
+};
+
+test(
+  "an older app gets host updates without source or a new app release",
+  { timeout: 30000 },
+  async (t) => {
+    const kit = await fixture(t);
+    const deployed = await kit.manage("deploy", {
+      data: { name: "old", artifact: legacy, env: { COLOR: "red" } },
+    });
+    assert.equal(deployed.status, 201);
+    const { id, url, version } = deployed.body;
+    const host = "old.apps.test";
+    const cookie = await kit.login(host);
+    const prior = kit.gateway.store.app(id);
+    await kit.gateway.close();
+    const next = new Gateway(kit.dir, kit.config, { local: false, httpPort: kit.port });
+    const browser = await launch();
+    try {
+      await listen(next.server, kit.port);
+      assert.equal((await kit.call(host, "/_pk/client.js?v=" + version)).status, 401);
+      const context = await browser.newContext();
+      await context.addCookies([{ url, name: cookie.split("=")[0], value: cookie.split("=")[1] }]);
+      const page = await context.newPage();
+      page.setDefaultTimeout(6000);
+      // A new gateway can advertise changed runtime bytes on reconnection
+      // without publishing a new version of the app.
+      await page.route(
+        "**/_pk/events",
+        (route) =>
+          route.fulfill({
+            contentType: "text/event-stream",
+            body: "event: runtime\ndata: changed-runtime\n\n",
+          }),
+        { times: 1 },
+      );
+      await page.goto(url, { waitUntil: "commit" });
+      await page.waitForSelector('#app[data-connected="yes"]');
+      assert.equal(
+        await page.evaluate(() => performance.getEntriesByType("navigation")[0].type),
+        "reload",
+      );
+      assert.equal(next.apps.events.listenerCount(id), 1);
+      assert.equal((await kit.manage("apps/old/source")).status, 404);
+      assert.deepEqual(next.store.app(id), prior);
+      assert.deepEqual(next.store.release(prior).artifact, legacy);
+      assert.equal(next.store.history(id).length, 1);
+      assert.equal(next.store.env(id).COLOR, "red");
+      const draft = page.getByLabel("Legacy draft");
+      await draft.fill("Keep me");
+      const styleEdit = await kit.manage("deploy", {
+        data: {
+          name: "old",
+          id,
+          expected: version,
+          artifact: { ...legacy, css: "input { color: blue }" },
+        },
+      });
+      assert.equal(styleEdit.status, 201);
+      await page.waitForFunction(
+        () => getComputedStyle(document.querySelector("input")).color === "rgb(0, 0, 255)",
+      );
+      assert.equal(await draft.inputValue(), "Keep me");
+    } finally {
+      await browser.close();
+      await next.close();
     }
   },
 );

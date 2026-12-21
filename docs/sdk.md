@@ -330,6 +330,8 @@ Use your administrator email and the six-digit CLI code. Browser and CLI codes a
 
 A normal first deploy creates the subdomain, empty app database and binding in `pierkit.json`. Rerun `pierkit deploy` to publish changes without replacing data. `--expect VERSION` protects against racing another deployment. Never overwrite a binding to claim somebody else's name. `pierkit list` shows apps visible to your credential. Most app commands accept a name, ID or canonical URL, and default to the current binding.
 
+Upgrading the host does not require publishing your apps again. Existing versions and `--expect` values stay valid. CLI 0.4 builds require a host that supports format 2, starting with Pierkit 0.4. Upgrade the host first. Older apps continue to work and adopt the shared SDK on their next regular deploy with an updated CLI.
+
 - `pierkit preview --hours 8 --save-source` publishes a separate private copy on a generated subdomain. It creates a new database, leaves your project binding alone and copies no hosted data, access list or secrets. Add `--name my-demo`, `--allow`, `--public` or `--env-file` explicitly as needed.
 - `pierkit deploy --expires-in 24` instead binds a new project to a temporary URL. Expiry can be 1–168 hours. Previews default to 24 hours. Time-limited apps stop serving traffic at expiry and retain their data.
 - `pierkit claim NAME` keeps a preview and its URL permanently. Claiming an expired preview brings it online. A separate preview stays separate from the original project. Use `pierkit clone NAME` if you saved its source.
